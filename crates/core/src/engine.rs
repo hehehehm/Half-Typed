@@ -3,6 +3,7 @@ use crate::buffer::WordBuffer;
 use crate::dict::{self, Dictionary};
 use crate::filename;
 use crate::layout::{self, Lang};
+use crate::layout_model;
 use crate::morph;
 use crate::ngram::Context;
 use crate::split;
@@ -121,6 +122,22 @@ const BRAND_PREFIX_RANK: u32 = 20_000;
 pub const LAYOUT_TYPO_REASON: &str = "wrong layout and a typo";
 pub const HAND_SHIFT_REASON: &str = "home-row hand shift";
 pub const SPACE_REASON: &str = "missing space after a function word";
+pub const LAYOUT_MODEL_REASON: &str = "letter model: typed in the other layout";
+pub const LAYOUT_MODEL_KEEP: &str = "letter model: not sure about the other layout";
+pub const LAYOUT_PRIOR_START: f32 = 0.15;
+pub const LAYOUT_PRIOR_SAME: f32 = 0.03;
+pub const LAYOUT_PRIOR_SWITCH_SPAN: f32 = 0.45;
+pub const LAYOUT_PRIOR_WINDOW: usize = 6;
+pub const LAYOUT_VETO_P: f32 = 0.17;
+pub const LAYOUT_VETO_P_UNKNOWN: f32 = 0.02;
+pub const LAYOUT_RETRO_MAX_WORDS: usize = 3;
+pub const LAYOUT_RESCUE_RANKED_MAX_LETTERS: usize = 4;
+pub const LAYOUT_RESCUE_P: f32 = 0.98;
+pub const LAYOUT_RESCUE_MIN_LETTERS: usize = 3;
+pub const LAYOUT_RETRO_PRIOR: f32 = 0.5;
+pub const LAYOUT_RETRO_P: f32 = 0.5;
+const FILE_NAME_REASON: &str = "file name typed in the other layout";
+const USER_WORD_REASON: &str = "converted form is a user word";
 
 impl Default for EngineOptions {
     fn default() -> Self {
@@ -234,6 +251,26 @@ fn edge_signs_trimmed(letters: &[char], src: Lang) -> &[char] {
     let start = letters.iter().take_while(|c| sign(c)).count();
     let end = letters.len() - letters[start..].iter().rev().take_while(|c| sign(c)).count();
     if start < end { &letters[start..end] } else { letters }
+}
+
+const CONTRACTION_TAILS: [&str; 7] = ["s", "t", "m", "ll", "ve", "re", "d"];
+
+fn known_reading(w: &str, lang: Lang) -> bool {
+    if w.is_empty() {
+        return false;
+    }
+    let d = dict::get(lang);
+    let n = Dictionary::normalize(w);
+    if d.contains(w) || d.in_full_forms(&n) || d.rank(&n).is_some() {
+        return true;
+    }
+    if lang == Lang::En {
+        if let Some((head, tail)) = n.split_once('\'') {
+            let neg = tail == "t" && head.len() > 1 && head.ends_with('n') && d.rank(&head[..head.len() - 1]).is_some();
+            return CONTRACTION_TAILS.contains(&tail) && (d.rank(head).is_some() || neg);
+        }
+    }
+    false
 }
 
 fn trim_non_letters(s: &str) -> &str {
@@ -565,6 +602,9 @@ impl Engine {
         if let Some(rep) = self.revert_single_letter(&token, &decision, boundary, already_typed) {
             return Some(rep);
         }
+        if let Some(rep) = self.retro_convert(&token, &decision, boundary, already_typed) {
+            return Some(rep);
+        }
         let mut b = String::new();
         b.push(boundary);
         match decision {
@@ -760,7 +800,177 @@ impl Engine {
                 return Decision::Keep("typed form attested in the corpus");
             }
         }
-        d
+        self.layout_model_check(token, d)
+    }
+
+    fn sentence_scripts(&self, skip: usize) -> Option<Vec<Lang>> {
+        let mut out = Vec::new();
+        let mut seen = 0usize;
+        for w in self.last.iter().chain(self.history.iter().rev()) {
+            let b = &w.boundary;
+            let tail: String = w.word.chars().rev().take_while(|c| !c.is_alphabetic()).collect();
+            let ends = b.contains(['.', '!', '?', '\n', '\r']) || tail.contains(['.', '!', '?']);
+            if ends {
+                break;
+            }
+            if seen >= skip {
+                if let Some(core) = w.word.split(|c: char| !c.is_alphabetic()).filter(|p| !p.is_empty()).last() {
+                    if let Some(l) = layout::detect_script(core) {
+                        out.push(l);
+                    }
+                }
+                if out.len() >= LAYOUT_PRIOR_WINDOW {
+                    break;
+                }
+            }
+            seen += 1;
+        }
+        Some(out)
+    }
+
+    fn layout_prior(&self, src: Lang, skip: usize) -> f32 {
+        let scripts = self.sentence_scripts(skip).unwrap_or_default();
+        let other = scripts.iter().filter(|&&l| l != src).count();
+        if scripts.is_empty() {
+            LAYOUT_PRIOR_START
+        } else {
+            LAYOUT_PRIOR_SAME + LAYOUT_PRIOR_SWITCH_SPAN * other as f32 / scripts.len() as f32
+        }
+    }
+
+    pub fn layout_probability(&self, token: &str) -> Option<f32> {
+        let src = layout::detect_script(token)?;
+        let ev = layout_model::evidence(token, src)?;
+        Some(ev.p(self.layout_prior(src, 0)))
+    }
+
+    fn layout_model_check(&self, token: &str, d: Decision) -> Decision {
+        let Some(src) = layout::detect_script(token) else { return d };
+        let Some(ev) = layout_model::evidence(token, src) else { return d };
+        if ev.letters < 2 {
+            return d;
+        }
+        let p = ev.p(self.layout_prior(src, 0));
+        match &d {
+            Decision::Convert { target, reason, .. }
+                if *target != src && ![SPACE_REASON, FILE_NAME_REASON, USER_WORD_REASON].contains(reason) =>
+            {
+                let core = trim_non_letters(token);
+                let caps_short = core.chars().count() <= LAYOUT_RESCUE_RANKED_MAX_LETTERS
+                    && core.chars().count() >= 2
+                    && core.chars().all(|c| c.is_alphabetic() && c.is_uppercase());
+                let limit = if caps_short || known_reading(core, src) { LAYOUT_VETO_P } else { LAYOUT_VETO_P_UNKNOWN };
+                if p < limit {
+                    return Decision::Keep(LAYOUT_MODEL_KEEP);
+                }
+                d
+            }
+            Decision::Keep("not confident") => {
+                if ev.letters >= LAYOUT_RESCUE_MIN_LETTERS && p >= LAYOUT_RESCUE_P && self.rescue_ok(token, src) {
+                    return Decision::Convert { text: layout::convert(token, src), target: src.other(), reason: LAYOUT_MODEL_REASON };
+                }
+                d
+            }
+            _ => d,
+        }
+    }
+
+    fn rescue_ok(&self, token: &str, src: Lang) -> bool {
+        let core = trim_non_letters(token);
+        let letters: Vec<char> = core.chars().filter(|c| c.is_alphabetic()).collect();
+        if !natural_case(&letters) {
+            return false;
+        }
+        let d = dict::get(src);
+        let n = Dictionary::normalize(core);
+        if d.contains(core) || d.in_full_forms(&n) || d.rank(&n).is_some() {
+            return false;
+        }
+        let conv = layout::convert(core, src);
+        let conv = trim_non_letters(&conv);
+        if layout::detect_script(conv) != Some(src.other()) || !known_reading(conv, src.other()) {
+            return false;
+        }
+        conv.contains('\'')
+            || letters.len() > LAYOUT_RESCUE_RANKED_MAX_LETTERS
+            || dict::get(src.other()).rank(&Dictionary::normalize(conv)).is_some_and(|r| r < SHORT_WORD_MAX_RANK)
+    }
+
+    fn retro_convert(&mut self, token: &str, decision: &Decision, boundary: char, already_typed: bool) -> Option<Replacement> {
+        let Decision::Convert { text, target, reason } = decision else { return None };
+        let src = layout::detect_script(token)?;
+        if *target == src || *reason == SPACE_REASON || *reason == FILE_NAME_REASON {
+            return None;
+        }
+        let mut run: Vec<String> = Vec::new();
+        let mut before: Option<&LastWord> = None;
+        for w in self.last.iter().chain(self.history.iter().rev()) {
+            let ends = w.boundary.contains(['.', '!', '?', '\n', '\r']);
+            if ends || w.fix.is_some() || w.boundary != " " || layout::detect_script(&w.word) != Some(src) || run.len() >= LAYOUT_RETRO_MAX_WORDS {
+                before = Some(w);
+                break;
+            }
+            run.push(w.word.clone());
+        }
+        if run.is_empty() {
+            return None;
+        }
+        if let Some(b) = before {
+            let ends = b.boundary.contains(['.', '!', '?', '\n', '\r']);
+            let core = b.word.split(|c: char| !c.is_alphabetic()).filter(|p| !p.is_empty()).last().unwrap_or("");
+            if !ends && layout::detect_script(core) != Some(src.other()) {
+                return None;
+            }
+        }
+        let mut convs = Vec::with_capacity(run.len());
+        for prev in &run {
+            let core = trim_non_letters(prev);
+            let letters: Vec<char> = core.chars().filter(|c| c.is_alphabetic()).collect();
+            if letters.len() < 2 || !natural_case(&letters) || !core.chars().all(char::is_alphabetic) {
+                return None;
+            }
+            if self.options.never_correct.contains(&never_key(prev)) || self.options.user_words.contains(prev, src) {
+                return None;
+            }
+            let ev = layout_model::evidence(prev, src)?;
+            if ev.p(LAYOUT_RETRO_PRIOR) < LAYOUT_RETRO_P {
+                return None;
+            }
+            let conv = layout::convert(prev, src);
+            if !known_reading(trim_non_letters(&conv), src.other()) {
+                return None;
+            }
+            convs.push(conv);
+        }
+        let mut b = String::new();
+        b.push(boundary);
+        b = layout::convert_punctuation(&b, src);
+        let typed_len = if already_typed { 1 } else { 0 };
+        let mut delete = token.chars().count() + typed_len;
+        let mut insert = String::new();
+        for (prev, conv) in run.iter().zip(convs.iter()).rev() {
+            delete += prev.chars().count() + 1;
+            insert.push_str(conv);
+            insert.push(' ');
+        }
+        insert.push_str(text);
+        insert.push_str(&b);
+        let rep = Replacement { delete, insert, target: *target };
+        for (i, conv) in convs.into_iter().enumerate() {
+            let w = if i == 0 {
+                self.last.as_mut()?
+            } else {
+                let at = self.history.len().checked_sub(i)?;
+                self.history.get_mut(at)?
+            };
+            let typed = std::mem::replace(&mut w.word, conv);
+            w.fix = Some(AutoFix { typed, typed_boundary: " ".into(), steps: Vec::new() });
+            w.fresh = false;
+        }
+        let fix = AutoFix { typed: token.to_string(), typed_boundary: boundary.to_string(), steps: Vec::new() };
+        self.recent_fix = Some(RecentFix { typed: token.to_string(), erased: false });
+        self.push_last(LastWord { word: text.clone(), boundary: b, fix: Some(fix), fresh: true });
+        Some(rep)
     }
 
     fn decide_core(&self, token: &str) -> Decision {
@@ -781,7 +991,7 @@ impl Engine {
             return Decision::Keep("file name");
         }
         if let Some(text) = filename::from_ru_layout(token) {
-            return Decision::Convert { text, target: Lang::En, reason: "file name typed in the other layout" };
+            return Decision::Convert { text, target: Lang::En, reason: FILE_NAME_REASON };
         }
         if o.skip_tokens_with_digits && token.chars().any(|c| c.is_ascii_digit()) {
             return Decision::Keep("contains digits");
@@ -1498,7 +1708,7 @@ impl Engine {
                 return Some(Decision::Convert {
                     text: conv + &layout::convert_punctuation(&tail, src),
                     target: dst,
-                    reason: "converted form is a user word",
+                    reason: USER_WORD_REASON,
                 });
             }
         }
@@ -2129,6 +2339,29 @@ mod tests {
     #[test]
     fn uchu_is_known_russian_word() {
         assert_eq!(engine().decide("учу"), Decision::Keep("known word in current layout"));
+    }
+
+    #[test]
+    fn letter_model_vetoes_unsure_layout_switch() {
+        let mut e = typo_engine();
+        assert_eq!(type_str(&mut e, "законодательства рф "), vec![]);
+        let mut e = typo_engine();
+        assert_eq!(type_str(&mut e, "speed in kbps "), vec![]);
+    }
+
+    #[test]
+    fn letter_model_converts_contractions() {
+        let mut e = engine();
+        let r = type_str(&mut e, "Шэь ");
+        assert_eq!(r.last().map(|x| x.insert.as_str()), Some("I'm "));
+    }
+
+    #[test]
+    fn short_first_words_follow_the_switch() {
+        let mut e = engine();
+        let r = type_str(&mut e, "Ру шы ");
+        assert_eq!(r.last().map(|x| (x.delete, x.insert.as_str())), Some((6, "He is ")));
+        assert_eq!(e.undo_last(Lang::En).map(|x| x.insert), Some("шы ".into()));
     }
 
     #[test]

@@ -42,3 +42,15 @@
 Главная метрика: `spoiled_per_100_fixes = 100 × (wrong + false) / fixed`. Вспомогательные: `recall_pct = fixed / need` по категориям, `false_per_1000_clean`.
 
 В `layout_phrase` и `layout_tail` каждое слово после переключения раскладки считается отдельным исправлением, поэтому главную метрику стоит смотреть и без этих категорий.
+
+## bench_v2.tsv
+
+Второй набор, `bench.tsv` не изменён. Сумма: `bench_v2.sha256`. Генератор: `python3 tools/bench/build_bench_v2.py <папка с json>` (seed 20261201); json берутся из [ai-forever/spellcheck_benchmark](https://huggingface.co/datasets/ai-forever/spellcheck_benchmark) (**MIT**): `data/GitHubTypoCorpusRu/test.json`, `data/RUSpellRU/test.json`, `data/MultidomainGold/social_media/test.json`, `data/MultidomainGold/web/test.json`. Используется только исправленный текст (`correction`), строки 10–160 знаков с кириллицей, без слов со смешанными алфавитами.
+
+- `keep_tech` — GitHubTypoCorpusRu: документация и интерфейсы, смешанный RU/EN, код.
+- `keep_social` — RUSpellRU: блоги, строчные буквы, сокращения.
+- `keep_web` — MultidomainGold, соцсети и веб.
+- `keep_abbr` — курированные (MIT) сокращения и короткие слова RU/EN (`рф`, `ПФР`, `кмк`, `kbps`, `TLS`, `ls`) по одному и в короткой фразе.
+- `layout_word` — синтетика: в строке из трёх наборов выше одно слово (2–12 букв, есть в словаре, 2/3 — короткие 2–4 буквы) вместе с прилегающим знаком набрано в другой раскладке.
+
+Половина строк каждого корпуса — со словами на латинице. Ложные исправления этот набор ловит в шесть раз чаще, чем `bench.tsv` (6,6 против 1,1 на 1000 слов у 0.3.86).

@@ -126,3 +126,25 @@ Debug: `cargo run --release -p layout_keeper_core --example ctx_fit -- ru "я н
 **CC-BY-SA 3.0**) whose every parse is tagged `Name`, `Surn`, `Patr`, `Geox`, `Orgn` or
 `Trad`, made by `tools/wordsets/oc_names.py` and `examples/build_wordset.rs`. Used only to
 keep such forms out of spelling-error fixes into unranked forms (`typo_wide`).
+
+## Letter model for the keyboard layout (since 0.5, branch core-0.5)
+
+`ru_chars.bin` (1.3 MB) and `en_chars.bin` (0.7 MB): dense letter 4-gram tables, one byte per
+entry (`−log2 p`, step 1/8 bit), with Witten-Bell interpolation down to a uniform floor. Alphabets:
+`а`–`я` (`ё` → `е`) and `a`–`z` plus the apostrophe, a word-boundary mark and a symbol for any other
+key. A header carries the per-length calibration (logistic over the log-likelihood ratio of the two
+readings, word lengths 1–7+). Read by `src/layout_model.rs`; used by the engine to veto unsure
+layout switches, to convert words whose other reading is a known word or an English contraction,
+and to convert short sentence-initial words once the next word is switched.
+
+| Source | License | Used |
+|---|---|---|
+| Tatoeba `rus_sentences.tsv.bz2`, `eng_sentences.tsv.bz2` (same files as the word n-grams) | **CC BY 2.0 FR** | word counts from all sentences except id % 50 ∈ {0, 25} (0 is the bench, 25 is the calibration set) |
+| Wikipedia dump parts (same files as the word n-grams) | **CC BY-SA 4.0** | word counts from the first 15 M tokens of article text |
+| `{lang}.txt`, `{lang}_extra.txt` | see above | every word added with count 2 |
+
+Only letter n-gram probabilities are stored. Words seen once are dropped; each word type is
+weighted by `count^0.3`. Calibration: sentences with id % 50 == 25 (token sample) plus rare word
+types (count 2–50), each language typed in its own and in the other layout.
+Rebuild: `tools/layout_model/build.sh <dir with the Tatoeba and Wikipedia files> <work dir>`.
+Check: `cargo run --release -p layout_keeper_core --example layout_p -- ghbdtn рф kbps`.

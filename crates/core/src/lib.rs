@@ -6,6 +6,7 @@ pub mod engine;
 pub mod ffi;
 pub mod filename;
 pub mod layout;
+pub mod layout_model;
 pub mod morph;
 pub mod ngram;
 pub mod split;

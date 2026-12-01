@@ -160,13 +160,18 @@ const USER_WORD_REASON: &str = "converted form is a user word";
 
 const MEANT_PUNCTUATION: &str = ".,?!:;";
 
-fn convert_boundary(b: &str, from: Lang) -> String {
-    b.chars()
-        .map(|c| {
-            let m = layout::convert_punctuation(&c.to_string(), from);
-            if MEANT_PUNCTUATION.contains(c) && !m.chars().all(|x| MEANT_PUNCTUATION.contains(x)) { c.to_string() } else { m }
-        })
-        .collect()
+fn convert_boundary(b: &str, from: Lang, app: Option<Lang>) -> String {
+    match app {
+        Some(a) if a == from => b.to_string(),
+        Some(_) => layout::convert_punctuation(b, from),
+        None => b
+            .chars()
+            .map(|c| {
+                let m = layout::convert_punctuation(&c.to_string(), from);
+                if MEANT_PUNCTUATION.contains(c) && !m.chars().all(|x| MEANT_PUNCTUATION.contains(x)) { c.to_string() } else { m }
+            })
+            .collect(),
+    }
 }
 
 fn in_dict(word: &str, lang: Lang) -> bool {
@@ -647,7 +652,7 @@ impl Engine {
             Decision::Convert { text, target, reason } => {
                 log::debug!("autocorrect: convert word of {} chars to {} ({})", token.chars().count(), target, reason);
                 if let Some(src) = layout::detect_script(&token).filter(|&s| s != target) {
-                    b = convert_boundary(&b, src);
+                    b = convert_boundary(&b, src, self.options.preferred_lang);
                 }
                 let typed = if already_typed { 1 } else { 0 };
                 let rep = Replacement {
@@ -710,7 +715,7 @@ impl Engine {
         let mut bnd = String::new();
         bnd.push(boundary);
         if target != layout::detect_script(token).unwrap_or(target) {
-            bnd = convert_boundary(&bnd, target.other());
+            bnd = convert_boundary(&bnd, target.other(), self.options.preferred_lang);
         }
         let rep = Replacement { delete, insert: format!("{letter} {text}{bnd}"), target: orig };
         let lw = self.last.as_mut()?;
@@ -2570,7 +2575,7 @@ mod tests {
             assert_eq!(last_insert(&mut e, typed), None, "{typed}");
         }
         let mut e = pref_engine(Lang::Ru);
-        assert_eq!(last_insert(&mut e, "зкуашку,").as_deref(), Some("prefire?"));
+        assert_eq!(last_insert(&mut e, "зкуашку,").as_deref(), Some("prefire,"));
         for (typed, want) in [("ghbdtn? ", "привет, "), ("ghbdtn, ", "привет, "), ("ghbdtn. ", "привет. "), ("k.,k. ", "люблю ")] {
             let mut e = pref_engine(Lang::Ru);
             let mut out = String::new();
@@ -2589,6 +2594,10 @@ mod tests {
         assert_eq!(last_insert(&mut e, "ищщые.").as_deref(), Some("boost."));
         let mut e = pref_engine(Lang::Ru);
         assert_eq!(last_insert(&mut e, "ghbdtn?").as_deref(), Some("привет,"));
+        let mut e = pref_engine(Lang::En);
+        assert_eq!(last_insert(&mut e, "ghbdtn?").as_deref(), Some("привет?"));
+        let mut e = pref_engine(Lang::En);
+        assert_eq!(last_insert(&mut e, "руддщ,").as_deref(), Some("hello?"));
     }
 
     #[test]

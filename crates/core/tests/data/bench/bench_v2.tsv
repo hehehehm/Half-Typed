@@ -1666,3 +1666,7 @@ v01664	app_ru_particle	mixed	synthetic	user report 2026-12-01	Поставил n
 v01665	keep_punct	mixed	synthetic	user report 2026-12-01	Смотри prefire? или boost, что лучше.	Смотри prefire? или boost, что лучше.
 v01666	layout_punct	mixed	synthetic	user report 2026-12-01	Возьми ищщыеб а не зкуашку.	Возьми boost, а не prefire.
 v01667	layout_punct	ru	synthetic	user report 2026-12-01	ghbdtn? rfr ltkf.	привет, как дела.
+v01668	app_ru_punct	mixed	synthetic	user decision 2026-12-01	Скажи ghbdtn? и уходи.	Скажи привет, и уходи.
+v01669	app_ru_punct	mixed	synthetic	user decision 2026-12-01	Возьми зкуашку, а не ищщые.	Возьми prefire, а не boost.
+v01670	app_en_punct	mixed	synthetic	user decision 2026-12-01	Did you say руддщ,	Did you say hello?
+v01671	app_en_punct	mixed	synthetic	user decision 2026-12-01	I said руддщю Then left.	I said hello. Then left.

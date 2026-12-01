@@ -43,6 +43,7 @@ impl Hotkey {
     pub const CtrlAltSpace: Self = Self::new(true, true, false, false, HotkeyCode::Space);
     pub const CTRL_SHIFT_K: Self = Self::new(true, false, true, false, HotkeyCode::Letter('K'));
     pub const CTRL_SHIFT_V: Self = Self::new(true, false, true, false, HotkeyCode::Letter('V'));
+    pub const CTRL_ALT_V: Self = Self::new(true, true, false, false, HotkeyCode::Letter('V'));
     pub const CTRL_ALT_Z: Self = Self::new(true, true, false, false, HotkeyCode::Letter('Z'));
     pub const CTRL_ALT_BACKSPACE: Self = Self::new(true, true, false, false, HotkeyCode::Backspace);
     pub const SHIFT_PAUSE: Self = Self::new(false, false, true, false, HotkeyCode::Pause);
@@ -268,6 +269,7 @@ impl<'de> Deserialize<'de> for LogoStyle {
 }
 
 pub const CURRENT_WELCOME_GEN: u32 = 3;
+pub const CURRENT_NOTICE_GEN: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -321,6 +323,26 @@ pub struct Config {
     pub fix_missing_spaces: bool,
     #[serde(default)]
     pub run_as_admin: bool,
+    #[serde(default)]
+    pub pause_hotkey: Option<Hotkey>,
+    #[serde(default)]
+    pub summon_hotkey_user_set: bool,
+    #[serde(default)]
+    pub notice_gen: u32,
+    #[serde(default)]
+    pub summon_migrated: bool,
+    #[serde(default)]
+    pub boldness: crate::score::Boldness,
+    #[serde(default)]
+    pub vault_copy_external: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub vault_copy_cloud: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub vault_copies_synced_unix: Option<u64>,
+    #[serde(default)]
+    pub copies_stale_dismissed_unix: Option<u64>,
+    #[serde(default)]
+    pub copies_stale_dismissed_hash: Option<String>,
 }
 
 impl Default for Config {
@@ -355,6 +377,16 @@ impl Default for Config {
             use_context: true,
             fix_missing_spaces: true,
             run_as_admin: false,
+            pause_hotkey: None,
+            summon_hotkey_user_set: false,
+            notice_gen: 0,
+            summon_migrated: false,
+            boldness: crate::score::Boldness::default(),
+            vault_copy_external: None,
+            vault_copy_cloud: None,
+            vault_copies_synced_unix: None,
+            copies_stale_dismissed_unix: None,
+            copies_stale_dismissed_hash: None,
         }
     }
 }
@@ -376,7 +408,11 @@ fn default_true() -> bool {
 }
 
 fn default_summon_hotkey() -> Hotkey {
-    Hotkey::CTRL_SHIFT_V
+    if cfg!(target_os = "macos") {
+        Hotkey::CTRL_SHIFT_V
+    } else {
+        Hotkey::CTRL_ALT_V
+    }
 }
 
 const LEGACY_MIGRATE_FILES: &[&str] = &["config.json", "vault.bin", "typed.chk"];
@@ -421,7 +457,8 @@ impl Config {
         match std::fs::read_to_string(path) {
             Ok(s) => Self::from_json(&s),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let c = Config::default();
+                let mut c = Config::default();
+                c.notice_gen = CURRENT_NOTICE_GEN;
                 c.save(path)?;
                 Ok(c)
             }
@@ -432,6 +469,7 @@ impl Config {
     pub fn from_json(s: &str) -> io::Result<Config> {
         let mut c: Config = serde_json::from_str(s).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         c.dedupe_app_lists();
+        c.apply_summon_migration();
         Ok(c)
     }
 
@@ -663,6 +701,40 @@ impl Config {
         *entry
     }
 
+    pub fn apply_summon_migration(&mut self) -> bool {
+        if cfg!(target_os = "macos") {
+            return false;
+        }
+        if !self.summon_hotkey_user_set && self.summon_hotkey == Hotkey::CTRL_SHIFT_V {
+            self.summon_hotkey = Hotkey::CTRL_ALT_V;
+            self.summon_migrated = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn wants_summon_notice(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            return false;
+        }
+        self.summon_migrated && self.notice_gen < CURRENT_NOTICE_GEN
+    }
+
+    pub fn dismiss_summon_notice(&mut self) {
+        self.notice_gen = CURRENT_NOTICE_GEN;
+    }
+
+    pub fn revert_summon_hotkey(&mut self) {
+        self.summon_hotkey = Hotkey::CTRL_SHIFT_V;
+        self.summon_hotkey_user_set = true;
+        self.notice_gen = CURRENT_NOTICE_GEN;
+    }
+
+    pub fn mark_summon_user_set(&mut self) {
+        self.summon_hotkey_user_set = true;
+    }
+
     pub fn engine_options(&self) -> EngineOptions {
         EngineOptions {
             autocorrect: self.autocorrect,
@@ -672,7 +744,7 @@ impl Config {
             skip_tokens_with_digits: self.skip_tokens_with_digits,
             min_word_len: self.min_word_len,
             user_words: crate::userdict::UserWords::from_words(&self.custom_words),
-            fix_typos: true,
+            fix_typos: self.fix_typos,
             never_correct: self.never_correct.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
             undo_on_backspace: self.undo_on_backspace,
             fix_missing_spaces: true,
@@ -680,7 +752,7 @@ impl Config {
             never_typo: self.never_typo_fix.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
             undone_once: self.undone_once.iter().cloned().collect(),
             use_context: true,
-            score: crate::score::ScoreParams::default(),
+            score: self.boldness.score(),
         }
     }
 
@@ -851,7 +923,7 @@ mod tests {
         let p = Config::from_json(r#"{"apps":{"code":"en"},"hotkey":"ShiftShift"}"#).unwrap();
         assert_eq!(p.layout_for("code"), Some(Lang::En));
         assert_eq!(p.hotkey, Hotkey::ShiftShift);
-        assert_eq!(p.summon_hotkey, Hotkey::CTRL_SHIFT_V);
+        assert_eq!(p.summon_hotkey, default_summon_hotkey());
         assert!(p.autocorrect);
     }
 
@@ -975,7 +1047,7 @@ mod tests {
         assert!(!saved.fix_typos && !saved.auto_learn && !saved.use_context);
         assert!(!saved.convert_single_letters && !saved.fix_missing_spaces && !saved.undo_on_backspace);
         let o = saved.engine_options();
-        assert!(o.fix_typos && o.use_context && o.convert_single_letters && o.fix_missing_spaces);
+        assert!(!o.fix_typos && o.use_context && o.convert_single_letters && o.fix_missing_spaces);
         assert!(!o.undo_on_backspace);
         assert!(saved.learns_layouts());
         assert_eq!(Config::from_json(&saved.to_json()).unwrap(), saved);
@@ -1046,5 +1118,76 @@ mod tests {
         assert!(c.apps.keys().any(|k| k.ends_with("chrome.exe") && k.contains("google")));
         assert_eq!(c.layout_for("chrome.exe"), Some(Lang::En));
         assert_eq!(c.apps.len(), 1);
+    }
+
+    #[test]
+    fn ctrl_alt_v_roundtrip() {
+        assert_eq!("Ctrl+Alt+V".parse::<Hotkey>().unwrap(), Hotkey::CTRL_ALT_V);
+        assert_eq!(Hotkey::CTRL_ALT_V.to_string(), "Ctrl+Alt+V");
+    }
+
+    #[test]
+    fn summon_hotkey_migrates_from_legacy_default() {
+        let mut c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V"}"#).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
+            assert!(!c.summon_migrated);
+            assert!(!c.wants_summon_notice());
+        } else {
+            assert_eq!(c.summon_hotkey, Hotkey::CTRL_ALT_V);
+            assert!(c.summon_migrated);
+            assert!(c.wants_summon_notice());
+            c.dismiss_summon_notice();
+            assert!(!c.wants_summon_notice());
+        }
+    }
+
+    #[test]
+    fn summon_hotkey_keeps_a_user_choice() {
+        let c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V","summon_hotkey_user_set":true}"#).unwrap();
+        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
+        assert!(!c.summon_migrated);
+        assert!(!c.wants_summon_notice());
+    }
+
+    #[test]
+    fn summon_hotkey_keeps_a_custom_binding() {
+        let c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+K"}"#).unwrap();
+        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_K);
+        assert!(!c.wants_summon_notice());
+    }
+
+    #[test]
+    fn revert_summon_hotkey_pins_the_old_binding() {
+        let mut c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V"}"#).unwrap();
+        c.revert_summon_hotkey();
+        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
+        assert!(c.summon_hotkey_user_set);
+        assert!(!c.wants_summon_notice());
+        c.apply_summon_migration();
+        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
+    }
+
+    #[test]
+    fn new_config_file_does_not_show_the_summon_notice() {
+        let dir = std::env::temp_dir().join(format!("typed-notice-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = Config::load_or_create(&path).unwrap();
+        assert_eq!(c.notice_gen, super::CURRENT_NOTICE_GEN);
+        assert!(!c.wants_summon_notice());
+        assert_eq!(c.summon_hotkey, super::default_summon_hotkey());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn engine_options_follow_boldness_and_typo_toggle() {
+        let mut c = Config::default();
+        assert_eq!(c.engine_options().score, crate::score::Boldness::Cautious.score());
+        c.boldness = crate::score::Boldness::Bold;
+        c.fix_typos = false;
+        let o = c.engine_options();
+        assert_eq!(o.score, crate::score::Boldness::Bold.score());
+        assert!(!o.fix_typos);
     }
 }

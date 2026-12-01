@@ -15,6 +15,55 @@ impl Default for ScoreParams {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Boldness {
+    #[default]
+    Cautious,
+    Typical,
+    Bold,
+}
+
+impl Boldness {
+    pub fn score(self) -> ScoreParams {
+        match self {
+            Self::Cautious => ScoreParams { error_prior: 0.08, threshold: 0.75 },
+            Self::Typical => ScoreParams { error_prior: 0.15, threshold: 0.6 },
+            Self::Bold => ScoreParams { error_prior: 0.30, threshold: 0.45 },
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cautious => "Осторожно",
+            Self::Typical => "Обычно",
+            Self::Bold => "Смело",
+        }
+    }
+
+    pub fn result_text(self) -> &'static str {
+        match self {
+            Self::Cautious => {
+                "Калибровка завершена. Установлено: «Осторожно» — исправление только при высокой уверенности. Значение можно изменить."
+            }
+            Self::Typical => {
+                "Калибровка завершена. Установлено: «Обычно» — исправление при средней уверенности. Значение можно изменить."
+            }
+            Self::Bold => {
+                "Калибровка завершена. Установлено: «Смело» — исправление при более низкой уверенности. Значение можно изменить."
+            }
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Cautious => "Исправление только при высокой уверенности.",
+            Self::Typical => "Исправление при средней уверенности.",
+            Self::Bold => "Исправление при более низкой уверенности.",
+        }
+    }
+}
+
 pub const SAME_SCRIPT_SHARE: f32 = 0.2;
 pub const OTHER_SCRIPT_GAIN: f32 = 3.0;
 pub const MAX_PRIOR: f32 = 0.6;
@@ -142,5 +191,18 @@ mod tests {
         let none = Context::none();
         assert!(word_llr("не", Lang::Ru, &none, "yt", Lang::En, &none) > 3.0);
         assert!(word_llr("ha", Lang::En, &none, "рф", Lang::Ru, &none) < 3.0);
+    }
+
+    #[test]
+    fn boldness_presets() {
+        let c = Boldness::Cautious.score();
+        let t = Boldness::Typical.score();
+        let b = Boldness::Bold.score();
+        assert_eq!(t, ScoreParams::default());
+        assert!(c.threshold > t.threshold);
+        assert!(b.threshold < t.threshold);
+        assert!(c.error_prior < t.error_prior);
+        assert!(b.error_prior > t.error_prior);
+        assert_eq!(Boldness::default(), Boldness::Cautious);
     }
 }

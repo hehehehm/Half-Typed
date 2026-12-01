@@ -19,5 +19,6 @@ pub use dict::get as dictionary;
 
 pub use config::{Config, Hotkey, HotkeyCode, LogoStyle};
 pub use engine::{Decision, Engine, EngineOptions, Key, Learned, Replacement};
+pub use score::{Boldness, ScoreParams};
 pub use layout::Lang;
 pub use userdict::UserWords;

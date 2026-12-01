@@ -1,0 +1,206 @@
+mod calib;
+mod copies;
+mod import;
+mod recovery;
+mod theme;
+mod ui;
+
+pub use calib::Calib;
+pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
+pub use theme::{Palette, TRAY_SIZE, WIN, WIN_MIN};
+use layout_keeper_core::score::Boldness;
+
+#[derive(Debug, Clone)]
+pub struct Correction {
+    pub typed: String,
+    pub fixed: String,
+    pub app: String,
+    pub undone: bool,
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultPane {
+    Main,
+    Copies,
+    Recovery,
+    Import,
+    RecoverUnlock,
+}
+
+impl Default for VaultPane {
+    fn default() -> Self {
+        Self::Main
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyMedia {
+    Drive,
+    Paper,
+}
+
+impl Default for KeyMedia {
+    fn default() -> Self {
+        Self::Drive
+    }
+}
+
+pub struct RecoveryUi {
+    pub media: KeyMedia,
+    pub pin_on: bool,
+    pub pin: String,
+    pub saved: bool,
+    pub totp_secret: Vec<u8>,
+    pub totp_input: String,
+    pub totp_ok: bool,
+    pub paper: String,
+    pub secret: Vec<u8>,
+    pub drive: Option<std::path::PathBuf>,
+    pub generated: bool,
+    pub recover_step: u8,
+    pub recover_pin: String,
+    pub recover_paper: String,
+    pub recover_totp: String,
+    pub new_master: String,
+    pub offer_new_master: bool,
+}
+
+impl Default for RecoveryUi {
+    fn default() -> Self {
+        Self {
+            media: KeyMedia::Drive,
+            pin_on: true,
+            pin: String::new(),
+            saved: false,
+            totp_secret: Vec::new(),
+            totp_input: String::new(),
+            totp_ok: false,
+            paper: String::new(),
+            secret: Vec::new(),
+            drive: None,
+            generated: false,
+            recover_step: 0,
+            recover_pin: String::new(),
+            recover_paper: String::new(),
+            recover_totp: String::new(),
+            new_master: String::new(),
+            offer_new_master: false,
+        }
+    }
+}
+
+pub struct ImportUi {
+    pub path: Option<std::path::PathBuf>,
+    pub format: import::Format,
+    pub preview: Option<import::Preview>,
+    pub asked_delete: bool,
+    pub kdbx_pass: String,
+    pub done_count: Option<usize>,
+}
+
+impl Default for ImportUi {
+    fn default() -> Self {
+        Self {
+            path: None,
+            format: import::Format::Bitwarden,
+            preview: None,
+            asked_delete: false,
+            kdbx_pass: String::new(),
+            done_count: None,
+        }
+    }
+}
+
+pub struct Ui5 {
+    pub wizard_step: u8,
+    pub trial: String,
+    pub trial_ok: bool,
+    pub calib: Calib,
+    pub vault_pane: VaultPane,
+    pub recovery: RecoveryUi,
+    pub import: ImportUi,
+    pub corrections: Vec<Correction>,
+    pub toast: Option<(String, String, std::time::Instant)>,
+    pub copies_dismissed: bool,
+    pub tray_open: bool,
+}
+
+impl Default for Ui5 {
+    fn default() -> Self {
+        Self {
+            wizard_step: 0,
+            trial: String::new(),
+            trial_ok: false,
+            calib: Calib::default(),
+            vault_pane: VaultPane::Main,
+            recovery: RecoveryUi::default(),
+            import: ImportUi::default(),
+            corrections: Vec::new(),
+            toast: None,
+            copies_dismissed: false,
+            tray_open: false,
+        }
+    }
+}
+
+impl Ui5 {
+    pub fn ensure_recovery_secret(&mut self) {
+        if !self.recovery.generated {
+            let s = recovery::generate_secret();
+            self.recovery.secret = s.to_vec();
+            self.recovery.paper = recovery::encode_paper(&s);
+            self.recovery.totp_secret = recovery::generate_totp_secret().to_vec();
+            self.recovery.generated = true;
+        }
+    }
+}
+
+pub fn sample_corrections() -> Vec<Correction> {
+    vec![
+        Correction { typed: "ghbdtn".into(), fixed: "привет".into(), app: "Текстовый редактор".into(), undone: false },
+        Correction { typed: "уладит".into(), fixed: "аудит".into(), app: "Почта".into(), undone: false },
+        Correction { typed: "ntcn".into(), fixed: "тест".into(), app: "Терминал".into(), undone: true },
+        Correction { typed: "ыщьу".into(), fixed: "some".into(), app: "Браузер".into(), undone: false },
+    ]
+}
+
+pub fn needs_permission_step() -> bool {
+    cfg!(target_os = "macos") && !crate::platform::accessibility_trusted()
+}
+
+pub fn summon_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Ctrl+Shift+V"
+    } else {
+        "Ctrl+Alt+V"
+    }
+}
+
+pub const WIZARD_TITLES: [&str; 5] = ["Что делает", "Разрешение", "Клавиши", "Смелость", "Сейф"];
+
+pub fn trial_apply(text: &mut String) -> bool {
+    let engine = layout_keeper_core::Engine::new(layout_keeper_core::EngineOptions {
+        fix_typos: true,
+        score: Boldness::Typical.score(),
+        ..Default::default()
+    });
+    let ends = text.ends_with(' ') || text.ends_with('.') || text.ends_with(',') || text.ends_with('?') || text.ends_with('!');
+    if !ends {
+        return false;
+    }
+    let punct = text.chars().last().unwrap();
+    let body = &text[..text.len() - punct.len_utf8()];
+    let Some(word) = body.split_whitespace().last() else { return false };
+    match engine.decide(word) {
+        layout_keeper_core::Decision::Convert { text: to, .. } => {
+            let prefix_len = body.len() - word.len();
+            let mut n = body[..prefix_len].to_string();
+            n.push_str(&to);
+            n.push(punct);
+            *text = n;
+            true
+        }
+        _ => false,
+    }
+}

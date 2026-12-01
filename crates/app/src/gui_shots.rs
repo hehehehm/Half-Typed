@@ -103,6 +103,7 @@ fn app_with_icons(cfg: Config, tab: Tab, light: bool, preload: bool) -> App {
         suggest_open: false,
         suggest_sel: 0,
         suggest_lock: None,
+        v5: super::v5::Ui5::default(),
     }
 }
 
@@ -168,14 +169,16 @@ fn unlocked_vault(dir: &std::path::Path) -> crate::vault_ui::VaultUi {
 }
 
 fn shots(with_vault: bool) -> Vec<Shot> {
-    let home_sz = egui::vec2(512.0, 192.0);
-    let sec_sz = egui::vec2(512.0, 496.0);
+    let home_sz = egui::vec2(920.0, 620.0);
+    let sec_sz = egui::vec2(920.0, 620.0);
     let mut v = Vec::new();
     for light in [true, false] {
         let sfx = |s: &'static str| -> &'static str {
             if light { s } else { Box::leak(format!("{s}-dark").into_boxed_str()) }
         };
-        v.push(Shot { name: sfx("01-home"), app: app_with(sample_cfg(), Tab::Home, light), focus: focus(), size: home_sz, mac: false });
+        let mut home_app = app_with(sample_cfg(), Tab::Home, light);
+        home_app.v5.corrections = super::v5::sample_corrections();
+        v.push(Shot { name: sfx("01-home"), app: home_app, focus: focus(), size: home_sz, mac: false });
         v.push(Shot { name: sfx("02-apps-long-path"), app: app_with(sample_cfg(), Tab::Apps, light), focus: focus(), size: sec_sz, mac: false });
         let mut a = app_with(sample_cfg(), Tab::Apps, light);
         a.apps_pane = AppsPane::Exceptions;
@@ -216,7 +219,39 @@ fn shots(with_vault: bool) -> Vec<Shot> {
     v.push(Shot { name: "10-exceptions-empty", app: a, focus: focus(), size: sec_sz, mac: false });
     let mut a = app_with(sample_cfg(), Tab::Home, true);
     a.welcome_open = true;
-    v.push(Shot { name: "11-welcome", app: a, focus: focus(), size: egui::vec2(512.0, 448.0), mac: false });
+    v.push(Shot { name: "11-welcome", app: a, focus: focus(), size: home_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Home, true);
+    a.welcome_open = true;
+    a.v5.wizard_step = 2;
+    v.push(Shot { name: "20-first-run-keys", app: a, focus: focus(), size: home_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Home, true);
+    a.welcome_open = true;
+    a.v5.wizard_step = 3;
+    a.v5.calib.started = true;
+    a.v5.calib.restrict_layouts(true, true);
+    a.v5.calib.block = 1;
+    a.v5.calib.done = true;
+    a.v5.calib.suggested = Some(layout_keeper_core::score::Boldness::Cautious);
+    a.v5.calib.applied = true;
+    a.cfg.boldness = layout_keeper_core::score::Boldness::Cautious;
+    v.push(Shot { name: "21-first-run-calibration", app: a, focus: focus(), size: home_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Vault, true);
+    a.v5.vault_pane = super::v5::VaultPane::Copies;
+    v.push(Shot { name: "22-vault-copies", app: a, focus: focus(), size: sec_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Vault, true);
+    a.vault = unlocked_vault(&tmp_dir());
+    a.v5.ensure_recovery_secret();
+    a.v5.vault_pane = super::v5::VaultPane::Recovery;
+    v.push(Shot { name: "23-recovery-key", app: a, focus: focus(), size: sec_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Vault, true);
+    a.vault = unlocked_vault(&tmp_dir());
+    a.v5.vault_pane = super::v5::VaultPane::Import;
+    v.push(Shot { name: "24-vault-import", app: a, focus: focus(), size: sec_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Home, true);
+    a.v5.corrections = super::v5::sample_corrections();
+    a.cfg.summon_migrated = true;
+    a.cfg.notice_gen = 0;
+    v.push(Shot { name: "25-hotkey-notice", app: a, focus: focus(), size: home_sz, mac: false });
     for light in [true, false] {
         let d = if light { "" } else { "-dark" };
         let name = |s: &str| -> &'static str { Box::leak(format!("{s}{d}").into_boxed_str()) };
@@ -242,7 +277,7 @@ fn shots(with_vault: bool) -> Vec<Shot> {
 }
 
 fn native_shots() -> Vec<Shot> {
-    let sec_sz = egui::vec2(512.0, 496.0);
+    let sec_sz = egui::vec2(920.0, 620.0);
     let mut v = Vec::new();
     for light in [true, false] {
         let sfx = |s: &'static str| -> &'static str {

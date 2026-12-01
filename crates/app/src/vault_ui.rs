@@ -105,6 +105,63 @@ impl VaultUi {
         }
     }
 
+    pub fn vault_ref(&self) -> Option<&Vault> {
+        self.vault.as_ref()
+    }
+
+    pub fn unlocked_vault(&self) -> Option<&Vault> {
+        self.vault.as_ref()
+    }
+
+    pub fn data_ref(&self) -> Option<&layout_keeper_core::vault::VaultData> {
+        self.vault.as_ref().map(|v| &v.data)
+    }
+
+    pub fn take_recovered(&mut self, v: Vault) {
+        self.set_unlocked(v);
+    }
+
+    pub fn change_recovered_password(&mut self, password: &str) {
+        self.change_password(password);
+    }
+
+    pub fn set_unlocked(&mut self, v: Vault) {
+        self.vault = Some(v);
+        self.msg.clear();
+        self.last_activity = Instant::now();
+    }
+
+    pub fn change_password(&mut self, password: &str) {
+        if let Some(v) = self.vault.as_mut() {
+            if v.change_password(password).is_ok() {
+                let _ = v.save(&self.path);
+            }
+        }
+    }
+
+    pub fn merge_logins_and_cards(&mut self, logins: Vec<Login>, cards: Vec<Card>) {
+        if let Some(v) = self.vault.as_mut() {
+            for mut l in logins {
+                if v.data.logins.iter().any(|e| e.label == l.label && e.username == l.username) && !l.label.contains("(импорт)") {
+                    l.label = format!("{} (импорт)", l.label);
+                }
+                v.data.logins.push(l);
+            }
+            for mut c in cards {
+                let d: String = c.number.chars().filter(|ch| ch.is_ascii_digit()).collect();
+                if !d.is_empty()
+                    && v.data.cards.iter().any(|e| e.number.chars().filter(|ch| ch.is_ascii_digit()).collect::<String>() == d)
+                    && !c.label.contains("(импорт)")
+                {
+                    c.label = format!("{} (импорт)", c.label);
+                }
+                v.data.cards.push(c);
+            }
+            let _ = v.save(&self.path);
+            self.last_activity = Instant::now();
+        }
+    }
+
     pub fn lock(&mut self) {
         self.vault = None;
         self.edit = Edit::None;

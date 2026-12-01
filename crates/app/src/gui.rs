@@ -42,8 +42,8 @@ enum PendingDelete {
     Exception { id: String },
 }
 
-const HOME_INNER: [f32; 2] = [512.0, 192.0];
-const SECTION_INNER: [f32; 2] = [512.0, if cfg!(windows) { 536.0 } else { 496.0 }];
+const HOME_INNER: [f32; 2] = [920.0, 620.0];
+const SECTION_INNER: [f32; 2] = [920.0, 620.0];
 
 pub(crate) fn hide_window(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -95,6 +95,7 @@ struct App {
     suggest_open: bool,
     suggest_sel: usize,
     suggest_lock: Option<String>,
+    v5: v5::Ui5,
 }
 
 type AdminJobResult = Arc<Mutex<Option<Result<(), String>>>>;
@@ -774,7 +775,10 @@ impl App {
         if let Some(h) = picked {
             match slot {
                 HotkeySlot::Convert => self.cfg.hotkey = h,
-                HotkeySlot::Summon => self.cfg.summon_hotkey = h,
+                HotkeySlot::Summon => {
+                    self.cfg.summon_hotkey = h;
+                    self.cfg.mark_summon_user_set();
+                }
                 HotkeySlot::Undo => {
                     self.cfg.undo_key = h;
                     self.cfg.undo_hotkey = h;
@@ -885,8 +889,8 @@ impl App {
             self.hotkey_picker(
                 ui,
                 HotkeySlot::Summon,
-                "Окно",
-                &[(Hotkey::CTRL_SHIFT_V, "Ctrl+Shift+V"), (Hotkey::CTRL_SHIFT_K, "Ctrl+Shift+K"), (Hotkey::CtrlAltSpace, "Ctrl+Alt+Space")],
+                "Сейф у курсора",
+                &[(Hotkey::CTRL_ALT_V, "Ctrl+Alt+V"), (Hotkey::CTRL_SHIFT_V, "Ctrl+Shift+V"), (Hotkey::CTRL_SHIFT_K, "Ctrl+Shift+K"), (Hotkey::CtrlAltSpace, "Ctrl+Alt+Space")],
             );
             st::sep(ui);
             changed |= st::toggle_row(
@@ -910,7 +914,9 @@ impl App {
             );
         });
         let undo = self.cfg.undo_key;
-        if self.cfg.hotkey == self.cfg.summon_hotkey || undo == self.cfg.hotkey || undo == self.cfg.summon_hotkey {
+        if self.cfg.hotkey == self.cfg.summon_hotkey || undo == self.cfg.hotkey || undo == self.cfg.summon_hotkey
+            || self.cfg.pause_hotkey.map(|p| p == self.cfg.hotkey || p == self.cfg.summon_hotkey || p == undo).unwrap_or(false)
+        {
             ui.add_space(st::GAP);
             ui.horizontal(|ui| {
                 ui.add_space(st::INSET);
@@ -1392,7 +1398,10 @@ impl App {
             } else if let Some(hk) = read_captured_hotkey(ctx) {
                 match slot {
                     HotkeySlot::Convert => self.cfg.hotkey = hk,
-                    HotkeySlot::Summon => self.cfg.summon_hotkey = hk,
+                    HotkeySlot::Summon => {
+                        self.cfg.summon_hotkey = hk;
+                        self.cfg.mark_summon_user_set();
+                    }
                     HotkeySlot::Undo => {
                         self.cfg.undo_key = hk;
                         self.cfg.undo_hotkey = hk;
@@ -1412,6 +1421,9 @@ impl App {
     }
 
     fn draw(&mut self, ctx: &egui::Context, focus: &Focus) {
+        self.draw_v5(ctx, focus);
+        return;
+        #[allow(unreachable_code)]
         self.handle_shortcuts(ctx);
         if self.tab == Tab::Apps {
             self.catalog.ensure_scan();
@@ -1582,7 +1594,7 @@ impl Tab {
             Tab::Words => "Словарь",
             Tab::Vault => "Сейф",
             Tab::Settings => "Настройки",
-            Tab::Donate => "Поддержать",
+            Tab::Donate => "О программе",
         }
     }
 }
@@ -1835,12 +1847,13 @@ pub fn run(open_vault: bool, start_hidden: bool) -> Result<(), String> {
         chrome_ready: false,
         last_idle_frame: Instant::now(),
         idle_frames: 0,
+        v5: v5::Ui5::default(),
     };
     let viewport = {
         let mut vp = egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
             .with_inner_size(HOME_INNER)
-            .with_min_inner_size([432.0, 160.0])
+            .with_min_inner_size([720.0, 480.0])
             .with_resizable(true);
         if start_hidden {
             vp = vp.with_visible(false);
@@ -1985,6 +1998,9 @@ fn qr_image(text: &str) -> egui::ColorImage {
     }
     egui::ColorImage { size: [n as usize, n as usize], pixels: px }
 }
+
+#[path = "gui_v5/mod.rs"]
+mod v5;
 
 #[cfg(test)]
 #[path = "gui_shots.rs"]

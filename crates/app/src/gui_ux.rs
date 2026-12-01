@@ -19,12 +19,12 @@ const LARGE_PT: f32 = 18.0;
 const OUT_TOL: f32 = 0.75;
 const DELTA_TOL: u8 = 8;
 
-const HOME: Vec2 = Vec2::new(512.0, 192.0);
-const SEC: Vec2 = Vec2::new(512.0, 496.0);
-const HOME_MIN: Vec2 = Vec2::new(432.0, 160.0);
-const SEC_MIN: Vec2 = Vec2::new(432.0, 416.0);
+const HOME: Vec2 = Vec2::new(920.0, 620.0);
+const SEC: Vec2 = Vec2::new(920.0, 620.0);
+const HOME_MIN: Vec2 = Vec2::new(720.0, 480.0);
+const SEC_MIN: Vec2 = Vec2::new(720.0, 480.0);
 const LARGE: Vec2 = Vec2::new(960.0, 720.0);
-const WELCOME: Vec2 = Vec2::new(512.0, 448.0);
+const WELCOME: Vec2 = Vec2::new(920.0, 620.0);
 
 struct Harness {
     ctx: egui::Context,
@@ -2435,14 +2435,11 @@ fn ux_go_through_welcome() {
     app.cfg.hide_welcome = false;
     let mut h = Harness::new(app, focus(), WELCOME, 1.0, false);
     assert!(h.app.welcome_open);
-    assert!(h.find_text("Далее").is_some(), "welcome footer");
-    assert!(h.find_text("Не показывать").is_some());
-    let _ = h.click_logo_from_left(2);
-    assert!(h.click_text("Не показывать"));
-    assert!(h.app.welcome_dont_show);
-    assert!(h.click_text("Далее"));
-    assert!(!h.app.welcome_open, "welcome should close");
-    assert!(h.app.cfg.hide_welcome, "Не показывать should persist");
+    assert!(h.find_text("Дальше").is_some() || h.find_text("Готово").is_some(), "wizard footer");
+    assert!(h.find_text("Что делает").is_some());
+    assert!(h.click_text("Готово"));
+    assert!(!h.app.welcome_open, "wizard should close");
+    assert!(h.app.cfg.hide_welcome);
 }
 
 #[test]
@@ -2454,7 +2451,7 @@ fn ux_navigate_all_five_home_squares_and_back() {
         1.0,
         false,
     );
-    let titles = ["Программы", "Словарь", "Сейф", "Настройки", "Поддержать"];
+    let titles = ["Программы", "Словарь", "Сейф", "Настройки", "О программе"];
     let tabs = [
         Tab::Apps,
         Tab::Words,
@@ -2466,13 +2463,13 @@ fn ux_navigate_all_five_home_squares_and_back() {
         h.app.tab = Tab::Home;
         h.settle();
         assert!(
-            h.click_home_square(title),
-            "click home square {title}; texts={:?}",
+            h.click_text(title),
+            "click nav {title}; texts={:?}",
             h.texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>()
         );
-        assert_eq!(h.app.tab, tab, "square {title} should open {tab:?}");
-        assert!(h.click_back(), "back from {title}");
-        assert_eq!(h.app.tab, Tab::Home, "back from {title} should return home");
+        assert_eq!(h.app.tab, tab, "nav {title} should open {tab:?}");
+        assert!(h.click_text("Дом"), "back from {title}");
+        assert_eq!(h.app.tab, Tab::Home, "Дом from {title} should return home");
     }
 }
 

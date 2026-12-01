@@ -10,7 +10,7 @@ mod pages;
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
 pub use theme::{Palette, TRAY_SIZE, WIN, WIN_MIN};
-use layout_keeper_core::score::Boldness;
+use layout_keeper_core::Boldness;
 
 #[derive(Debug, Clone)]
 pub struct Correction {
@@ -188,7 +188,6 @@ pub const WIZARD_TITLES: [&str; 5] = ["Что делает", "Разрешени
 pub fn trial_apply(text: &mut String) -> bool {
     let engine = layout_keeper_core::Engine::new(layout_keeper_core::EngineOptions {
         fix_typos: true,
-        score: Boldness::Typical.score(),
         ..Default::default()
     });
     let ends = text.ends_with(' ') || text.ends_with('.') || text.ends_with(',') || text.ends_with('?') || text.ends_with('!');

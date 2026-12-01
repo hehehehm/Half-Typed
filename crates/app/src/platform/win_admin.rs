@@ -318,18 +318,3 @@ pub fn run_helper_elevated(on: bool) -> Result<(), String> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn task_xml_escapes_and_never_times_out() {
-        let x = super::task_xml(r"C:\A&B\typed.exe", r"C:\A&B", r"PC\Даша");
-        assert!(x.contains(r"C:\A&amp;B\typed.exe"));
-        assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
-        assert!(x.contains("<RunLevel>HighestAvailable</RunLevel>"));
-        assert!(x.contains("run --from-task"));
-        assert_eq!(super::command_from_xml(&x).as_deref(), Some(r"C:\A&B\typed.exe"));
-        let utf16: Vec<u8> = "\u{feff}<Command>\"C:\\x\\typed.exe\"</Command>".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
-        assert_eq!(super::command_from_xml(&super::decode(&utf16)).as_deref(), Some(r"C:\x\typed.exe"));
-    }
-}

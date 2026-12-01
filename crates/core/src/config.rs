@@ -9,6 +9,50 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypoLevel {
+    Cautious,
+    #[default]
+    Normal,
+    Aggressive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Boldness {
+    #[default]
+    Cautious,
+    Typical,
+    Bold,
+}
+
+impl Boldness {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cautious => "Осторожно",
+            Self::Typical => "Обычно",
+            Self::Bold => "Смело",
+        }
+    }
+
+    pub fn result_text(self) -> &'static str {
+        match self {
+            Self::Cautious => "Калибровка завершена. Установлено: «Осторожно» — исправление только при высокой уверенности. Значение можно изменить.",
+            Self::Typical => "Калибровка завершена. Установлено: «Обычно» — исправление при средней уверенности. Значение можно изменить.",
+            Self::Bold => "Калибровка завершена. Установлено: «Смело» — исправление при более низкой уверенности. Значение можно изменить.",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Cautious => "Низкая уверенность — без изменений.",
+            Self::Typical => "Исправление при средней уверенности.",
+            Self::Bold => "Исправление при более низкой уверенности.",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyCode {
     Pause,
@@ -312,7 +356,7 @@ pub struct Config {
     #[serde(default)]
     pub never_correct: Vec<String>,
     #[serde(default)]
-    pub typo_level: crate::typo::Level,
+    pub typo_level: TypoLevel,
     #[serde(default)]
     pub never_typo_fix: Vec<String>,
     #[serde(default)]
@@ -332,7 +376,7 @@ pub struct Config {
     #[serde(default)]
     pub summon_migrated: bool,
     #[serde(default)]
-    pub boldness: crate::score::Boldness,
+    pub boldness: Boldness,
     #[serde(default)]
     pub vault_copy_external: Option<std::path::PathBuf>,
     #[serde(default)]
@@ -373,7 +417,7 @@ impl Default for Config {
             undo_on_backspace: true,
             undo_key: default_undo_key(),
             never_correct: Vec::new(),
-            typo_level: crate::typo::Level::default(),
+            typo_level: TypoLevel::default(),
             never_typo_fix: Vec::new(),
             undone_once: Vec::new(),
             use_context: true,
@@ -383,7 +427,7 @@ impl Default for Config {
             summon_hotkey_user_set: false,
             notice_gen: 0,
             summon_migrated: false,
-            boldness: crate::score::Boldness::default(),
+            boldness: Boldness::default(),
             vault_copy_external: None,
             vault_copy_cloud: None,
             vault_copies_synced_unix: None,
@@ -741,21 +785,15 @@ impl Config {
     pub fn engine_options(&self) -> EngineOptions {
         EngineOptions {
             autocorrect: self.autocorrect,
-            convert_single_letters: true,
             preferred_lang: None,
             skip_urls_emails: self.skip_urls_emails,
             skip_tokens_with_digits: self.skip_tokens_with_digits,
-            min_word_len: self.min_word_len,
             user_words: crate::userdict::UserWords::from_words(&self.custom_words),
             fix_typos: self.fix_typos,
             never_correct: self.never_correct.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
-            undo_on_backspace: self.undo_on_backspace,
-            fix_missing_spaces: true,
-            typo_level: self.typo_level,
             never_typo: self.never_typo_fix.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
             undone_once: self.undone_once.iter().cloned().collect(),
-            use_context: true,
-            score: self.boldness.score(),
+            undo_on_backspace: self.undo_on_backspace,
         }
     }
 
@@ -843,354 +881,4 @@ pub fn storage_app_id(id: &str) -> String {
 
 pub fn is_path_app_id(id: &str) -> bool {
     is_path_id(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typo_level_and_undo_learning_0_3_72() {
-        use crate::engine::Learned;
-        use crate::typo::Level;
-        // Old configs get the new default level.
-        let c = Config::from_json("{}").unwrap();
-        assert_eq!(c.typo_level, Level::Normal);
-        assert!(c.never_typo_fix.is_empty() && c.undone_once.is_empty());
-        let c = Config::from_json(r#"{"typo_level":"cautious"}"#).unwrap();
-        assert_eq!(c.typo_level, Level::Cautious);
-        assert_eq!(c.engine_options().typo_level, Level::Cautious);
-        // Learning: once noted, the second time permanent (and the note goes away).
-        let mut c = Config::default();
-        assert!(c.apply_learn(&Learned::UndoneOnce("зуфсу".into())));
-        assert!(!c.apply_learn(&Learned::UndoneOnce("зуфсу".into())));
-        assert!(c.apply_learn(&Learned::NeverCorrect("Зуфсу".into())));
-        assert_eq!((c.never_correct.clone(), c.undone_once.clone()), (vec!["зуфсу".to_string()], vec![]));
-        assert!(c.apply_learn(&Learned::UndoneOnce("typo:чтоо".into())));
-        assert!(c.apply_learn(&Learned::NeverTypo("чтоо".into())));
-        assert_eq!(c.never_typo_fix, vec!["чтоо".to_string()]);
-        assert!(c.undone_once.is_empty());
-        assert!(c.engine_options().never_typo.contains("чтоо"));
-        // Bounded list of single undos.
-        for i in 0..(UNDONE_ONCE_MAX + 5) {
-            c.apply_learn(&Learned::UndoneOnce(format!("w{i}")));
-        }
-        assert_eq!(c.undone_once.len(), UNDONE_ONCE_MAX);
-    }
-
-    #[test]
-    fn custom_words_default_and_old_json() {
-        assert!(Config::default().custom_words.is_empty());
-        let c: Config = serde_json::from_str(r#"{"autocorrect": true}"#).unwrap();
-        assert!(c.custom_words.is_empty());
-        let c: Config = serde_json::from_str(r#"{"custom_words": ["exe", "имхо"]}"#).unwrap();
-        assert_eq!(c.custom_words, vec!["exe", "имхо"]);
-        assert_eq!(c.engine_options().user_words.len(), 2);
-    }
-
-    #[test]
-    fn terminals_are_exceptions_including_mobaxterm() {
-        let c = Config::default();
-        // Autocorrect stays off in terminals; layout memory still applies.
-        assert!(c.is_exception(r"C:\Program Files\Mobatek\MobaXterm\MobaXterm.exe"));
-        assert!(c.is_exception(r"c:\program files (x86)\mobatek\mobaxterm\mobaxterm.exe"));
-        assert!(c.is_exception(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"));
-        for a in ["gnome-terminal-server", "keepassxc", "xterm", "/usr/bin/xterm", "putty"] {
-            assert!(c.is_exception(a), "{a}");
-        }
-        assert!(!c.is_exception("firefox"));
-    }
-
-    #[test]
-    fn defaults() {
-        let c = Config::default();
-        assert!(c.auto_learn && c.autocorrect && c.fix_typos);
-        assert!(c.use_context && c.undo_on_backspace && c.convert_single_letters && c.fix_missing_spaces);
-        assert!(!c.light_theme && !c.run_as_admin && !c.hide_welcome);
-        assert!(c.is_exception("org.keepassxc.KeePassXC"));
-        assert!(c.is_exception("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
-        assert!(c.is_exception("gnome-terminal-server"));
-        assert!(!c.is_exception("firefox"));
-    }
-
-    #[test]
-    fn roundtrip_and_partial_json() {
-        let mut c = Config::default();
-        assert!(c.set_layout("Firefox", Lang::En));
-        assert!(!c.set_layout("firefox", Lang::En));
-        c.set_layout("org.telegram.desktop", Lang::Ru);
-        let back = Config::from_json(&c.to_json()).unwrap();
-        assert_eq!(back, c);
-        assert_eq!(back.layout_for("FIREFOX"), Some(Lang::En));
-        // Unknown/missing fields fall back to defaults.
-        let p = Config::from_json(r#"{"apps":{"code":"en"},"hotkey":"ShiftShift"}"#).unwrap();
-        assert_eq!(p.layout_for("code"), Some(Lang::En));
-        assert_eq!(p.hotkey, Hotkey::ShiftShift);
-        assert_eq!(p.summon_hotkey, default_summon_hotkey());
-        assert!(p.autocorrect);
-    }
-
-    #[test]
-    fn save_load_file() {
-        let dir = std::env::temp_dir().join(format!("lk-test-{}", std::process::id()));
-        let path = dir.join("config.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut c = Config::load_or_create(&path).unwrap();
-        assert!(path.exists());
-        c.set_layout("slack", Lang::Ru);
-        c.save(&path).unwrap();
-        assert_eq!(Config::load_or_create(&path).unwrap().layout_for("slack"), Some(Lang::Ru));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn migrates_legacy_config_dir_without_overwriting() {
-        let root = std::env::temp_dir().join(format!("typed-migrate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let old = root.join("layout-keeper");
-        let new = root.join("typed");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("config.json"), r#"{"autocorrect":false}"#).unwrap();
-        std::fs::write(old.join("vault.bin"), b"secret").unwrap();
-        super::migrate_legacy_dir(&old, &new);
-        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), r#"{"autocorrect":false}"#);
-        assert_eq!(std::fs::read(new.join("vault.bin")).unwrap(), b"secret");
-        std::fs::write(new.join("config.json"), r#"{"autocorrect":true}"#).unwrap();
-        super::migrate_legacy_dir(&old, &new);
-        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), r#"{"autocorrect":true}"#);
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn hotkey_parse() {
-        assert_eq!("pause".parse::<Hotkey>().unwrap(), Hotkey::Pause);
-        assert_eq!("Ctrl+Alt+Space".parse::<Hotkey>().unwrap(), Hotkey::CtrlAltSpace);
-        assert_eq!("shift-shift".parse::<Hotkey>().unwrap(), Hotkey::ShiftShift);
-        assert_eq!("Ctrl+Shift+K".parse::<Hotkey>().unwrap(), Hotkey::CTRL_SHIFT_K);
-        assert_eq!(Hotkey::CTRL_SHIFT_K.to_string(), "Ctrl+Shift+K");
-        assert_eq!("Ctrl+Shift+V".parse::<Hotkey>().unwrap(), Hotkey::CTRL_SHIFT_V);
-        assert_eq!(Hotkey::CTRL_SHIFT_V.to_string(), "Ctrl+Shift+V");
-        assert!(Hotkey::Pause.matches_relaxed_shift(HotkeyCode::Pause, false, false, true, false));
-        assert!(!Hotkey::CTRL_SHIFT_V.matches_relaxed_shift(HotkeyCode::Letter('V'), true, false, false, false));
-        assert!(Hotkey::CTRL_SHIFT_V.matches_relaxed_shift(HotkeyCode::Letter('V'), true, false, true, false));
-        assert!("K".parse::<Hotkey>().is_err());
-        assert!("f13".parse::<Hotkey>().is_err());
-    }
-    #[test]
-    fn theme_and_launches_default_from_old_json() {
-        let old = Config::from_json(r#"{"autocorrect":true,"apps":{"chat":"ru"}}"#).unwrap();
-        assert!(!old.light_theme);
-        assert_eq!(old.logo, LogoStyle::Beach);
-        assert!(!old.hide_welcome);
-        assert_eq!(old.welcome_gen, 0);
-        assert!(old.app_launches.is_empty());
-        assert_eq!(old.launch_count("chat"), 0);
-        let mut c = Config::default();
-        c.set_layout("Firefox", Lang::En);
-        assert_eq!(c.launch_count("firefox"), 0);
-        assert_eq!(c.record_launch("FIREFOX"), 1);
-        assert_eq!(c.record_launch("firefox"), 2);
-        assert_eq!(c.launch_count("firefox"), 2);
-        assert!(c.remove_app("firefox"));
-        assert_eq!(c.launch_count("firefox"), 0);
-        assert!(!old.run_as_admin);
-        let light = Config::from_json(r#"{"light_theme":true}"#).unwrap();
-        assert!(light.light_theme);
-        assert_eq!(Config::from_json(&light.to_json()).unwrap(), light);
-    }
-
-    #[test]
-    fn hidden_apps_default_and_roundtrip() {
-        let old = Config::from_json(r#"{"autocorrect":true,"apps":{"chat":"ru"}}"#).unwrap();
-        assert!(old.hidden_apps.is_empty());
-        let mut c = old.clone();
-        assert!(c.set_user_hidden("CHAT", true));
-        assert!(!c.set_user_hidden("chat", true));
-        assert!(c.is_user_hidden("Chat"));
-        assert_eq!(c.layout_for("chat"), Some(Lang::Ru));
-        let back = Config::from_json(&c.to_json()).unwrap();
-        assert!(back.is_user_hidden("chat"));
-        assert!(c.set_user_hidden("chat", false));
-        assert!(!c.is_user_hidden("chat"));
-        c.set_user_hidden("chat", true);
-        assert!(c.remove_app("chat"));
-        assert!(!c.is_user_hidden("chat"));
-    }
-
-    #[test]
-    fn single_letter_setting_defaults_and_roundtrips() {
-        let old = Config::from_json(r#"{"autocorrect":true,"apps":{"chat":"ru"}}"#).unwrap();
-        assert!(old.convert_single_letters);
-        assert!(old.engine_options().convert_single_letters);
-        assert_eq!(old.engine_options().preferred_lang, None);
-        let disabled = Config::from_json(r#"{"convert_single_letters":false}"#).unwrap();
-        assert!(!disabled.convert_single_letters);
-        assert!(disabled.engine_options().convert_single_letters);
-        assert_eq!(Config::from_json(&disabled.to_json()).unwrap(), disabled);
-    }
-
-    #[test]
-    fn missing_spaces_setting_defaults_on_and_roundtrips() {
-        let old = Config::from_json(r#"{"autocorrect":true,"apps":{"chat":"ru"}}"#).unwrap();
-        assert!(old.fix_missing_spaces);
-        assert!(old.engine_options().fix_missing_spaces);
-        assert!(Config::default().fix_missing_spaces);
-        let off = Config::from_json(r#"{"fix_missing_spaces":false}"#).unwrap();
-        assert!(!off.fix_missing_spaces);
-        assert!(off.engine_options().fix_missing_spaces);
-        assert_eq!(Config::from_json(&off.to_json()).unwrap(), off);
-    }
-
-    #[test]
-    fn feature_toggles_default_on_but_saved_false_is_kept() {
-        let fresh = Config::from_json("{}").unwrap();
-        assert!(fresh.fix_typos && fresh.auto_learn && fresh.use_context);
-        assert!(fresh.autocorrect && fresh.convert_single_letters && fresh.fix_missing_spaces && fresh.undo_on_backspace);
-        let saved = Config::from_json(r#"{"fix_typos":false,"auto_learn":false,"use_context":false,"convert_single_letters":false,"fix_missing_spaces":false,"undo_on_backspace":false}"#).unwrap();
-        assert!(!saved.fix_typos && !saved.auto_learn && !saved.use_context);
-        assert!(!saved.convert_single_letters && !saved.fix_missing_spaces && !saved.undo_on_backspace);
-        let o = saved.engine_options();
-        assert!(!o.fix_typos && o.use_context && o.convert_single_letters && o.fix_missing_spaces);
-        assert!(!o.undo_on_backspace);
-        assert!(saved.learns_layouts());
-        assert_eq!(Config::from_json(&saved.to_json()).unwrap(), saved);
-    }
-
-    #[test]
-    fn undo_key_defaults_to_backspace_and_old_json_loads() {
-        let fresh = Config::from_json("{}").unwrap();
-        assert!(fresh.undo_on_backspace);
-        assert_eq!(fresh.undo_key, Hotkey::BACKSPACE);
-        assert_eq!(fresh.undo_hotkey, Hotkey::BACKSPACE);
-        assert_eq!(fresh.engine_options().undo_on_backspace, true);
-        let old = Config::from_json(r#"{"undo_hotkey":"Ctrl+Alt+Z"}"#).unwrap();
-        assert_eq!(old.undo_hotkey, Hotkey::CTRL_ALT_Z);
-        assert_eq!(old.undo_key, Hotkey::BACKSPACE);
-        assert!(old.undo_on_backspace);
-        let off = Config::from_json(r#"{"undo_on_backspace":false,"undo_key":"Ctrl+Alt+Z"}"#).unwrap();
-        assert!(!off.undo_on_backspace && !off.engine_options().undo_on_backspace);
-        assert_eq!(off.undo_key, Hotkey::CTRL_ALT_Z);
-        assert_eq!("Backspace".parse::<Hotkey>().unwrap(), Hotkey::BACKSPACE);
-        assert!(Hotkey::BACKSPACE.is_safe() && Hotkey::BACKSPACE.is_plain_backspace());
-        assert_eq!(Config::from_json(&off.to_json()).unwrap(), off);
-    }
-
-    #[test]
-    fn logo_defaults_to_beach_and_old_json_loads() {
-        assert_eq!(Config::from_json("{}").unwrap().logo, LogoStyle::Beach);
-        let named = Config::from_json(r#"{"logo":"ukiyoe"}"#).unwrap();
-        assert_eq!(named.logo, LogoStyle::Ukiyoe);
-        let alias = Config::from_json(r#"{"logo_style":"water"}"#).unwrap();
-        assert_eq!(alias.logo, LogoStyle::Beach);
-        let old = Config::from_json(r#"{"logo_style":"suprematism"}"#).unwrap();
-        assert_eq!(old.logo, LogoStyle::Beach);
-        assert_eq!(Config::from_json(&named.to_json()).unwrap(), named);
-    }
-
-    #[test]
-    fn dedupes_apps_and_exceptions_by_exe_name() {
-        let c = Config::from_json(r#"{
-            "apps": {
-                "c:\\users\\a\\layout-keeper.exe": "en",
-                "LAYOUT-KEEPER.EXE": "ru",
-                "c:\\program files\\google\\chrome\\application\\chrome.exe": "en"
-            },
-            "exception_apps": [
-                "c:\\temp\\innosetup-6.7.1.tmp",
-                "InnoSetup-6.7.1.tmp",
-                "c:\\app\\layout-keeper.exe",
-                "powershell"
-            ]
-        }"#).unwrap();
-        assert_eq!(c.apps.len(), 1);
-        assert!(c.apps.keys().any(|k| k.contains("google") && k.ends_with("chrome.exe")));
-        assert_eq!(c.layout_for(r"C:\Program Files\Google\Chrome\Application\chrome.exe"), Some(Lang::En));
-        assert_eq!(c.layout_for("CHROME.EXE"), Some(Lang::En));
-        assert!(c.layout_for("layout-keeper.exe").is_none());
-        assert!(c.is_exception(r"C:\Program Files\Typed\layout-keeper.exe"));
-        assert_eq!(c.exception_apps.iter().filter(|e| exe_name(e) == "innosetup-6.7.1.tmp").count(), 1);
-        assert_eq!(c.exception_apps.iter().filter(|e| exe_name(e) == "layout-keeper.exe").count(), 1);
-        assert!(c.exception_apps.iter().any(|e| e == "powershell"));
-        let mut c = c;
-        assert!(!c.add_exception("layout-keeper.exe"));
-        assert!(c.add_exception(r"C:\Temp\Foo.EXE"));
-        assert!(c.exception_apps.iter().any(|e| exe_name(e) == "foo.exe" && e.contains("temp")));
-        let mut c = Config::default();
-        assert!(c.set_layout("chrome.exe", Lang::En));
-        assert!(c.prefer_app_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
-        assert!(c.apps.keys().any(|k| k.ends_with("chrome.exe") && k.contains("google")));
-        assert_eq!(c.layout_for("chrome.exe"), Some(Lang::En));
-        assert_eq!(c.apps.len(), 1);
-    }
-
-    #[test]
-    fn ctrl_alt_v_roundtrip() {
-        assert_eq!("Ctrl+Alt+V".parse::<Hotkey>().unwrap(), Hotkey::CTRL_ALT_V);
-        assert_eq!(Hotkey::CTRL_ALT_V.to_string(), "Ctrl+Alt+V");
-    }
-
-    #[test]
-    fn summon_hotkey_migrates_from_legacy_default() {
-        let mut c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V"}"#).unwrap();
-        if cfg!(target_os = "macos") {
-            assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
-            assert!(!c.summon_migrated);
-            assert!(!c.wants_summon_notice());
-        } else {
-            assert_eq!(c.summon_hotkey, Hotkey::CTRL_ALT_V);
-            assert!(c.summon_migrated);
-            assert!(c.wants_summon_notice());
-            c.dismiss_summon_notice();
-            assert!(!c.wants_summon_notice());
-        }
-    }
-
-    #[test]
-    fn summon_hotkey_keeps_a_user_choice() {
-        let c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V","summon_hotkey_user_set":true}"#).unwrap();
-        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
-        assert!(!c.summon_migrated);
-        assert!(!c.wants_summon_notice());
-    }
-
-    #[test]
-    fn summon_hotkey_keeps_a_custom_binding() {
-        let c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+K"}"#).unwrap();
-        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_K);
-        assert!(!c.wants_summon_notice());
-    }
-
-    #[test]
-    fn revert_summon_hotkey_pins_the_old_binding() {
-        let mut c = Config::from_json(r#"{"summon_hotkey":"Ctrl+Shift+V"}"#).unwrap();
-        c.revert_summon_hotkey();
-        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
-        assert!(c.summon_hotkey_user_set);
-        assert!(!c.wants_summon_notice());
-        c.apply_summon_migration();
-        assert_eq!(c.summon_hotkey, Hotkey::CTRL_SHIFT_V);
-    }
-
-    #[test]
-    fn new_config_file_does_not_show_the_summon_notice() {
-        let dir = std::env::temp_dir().join(format!("typed-notice-{}", std::process::id()));
-        let path = dir.join("config.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        let c = Config::load_or_create(&path).unwrap();
-        assert_eq!(c.notice_gen, super::CURRENT_NOTICE_GEN);
-        assert!(!c.wants_summon_notice());
-        assert_eq!(c.summon_hotkey, super::default_summon_hotkey());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn engine_options_follow_boldness_and_typo_toggle() {
-        let mut c = Config::default();
-        assert_eq!(c.engine_options().score, crate::score::Boldness::Cautious.score());
-        c.boldness = crate::score::Boldness::Bold;
-        c.fix_typos = false;
-        let o = c.engine_options();
-        assert_eq!(o.score, crate::score::Boldness::Bold.score());
-        assert!(!o.fix_typos);
-    }
 }

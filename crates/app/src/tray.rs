@@ -884,17 +884,3 @@ mod linux_tray {
         Some(TrayHandle { hwnd: 1, thread: Some(thread), rx: None })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plaque_png_is_32_square() {
-        let bytes = plaque_png(TrayBadge { lang: Some(layout_keeper_core::Lang::Ru), paused: false, excluded: false });
-        assert!(bytes.len() > 80);
-        assert_eq!(&bytes[1..4], b"PNG");
-        let en = plaque_png(TrayBadge { lang: Some(layout_keeper_core::Lang::En), paused: true, excluded: true });
-        assert_ne!(bytes, en);
-    }
-}

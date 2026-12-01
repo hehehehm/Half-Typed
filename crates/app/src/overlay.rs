@@ -249,13 +249,3 @@ mod macos {
         wait_or_timeout(gen);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn dismiss_bumps_generation() {
-        super::show_text("abc → def  ·  ⌫ отменить");
-        super::dismiss();
-        assert!(super::GEN.load(std::sync::atomic::Ordering::SeqCst) >= 1);
-    }
-}

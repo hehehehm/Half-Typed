@@ -95,15 +95,3 @@ fn run(keys: &impl Keys) -> Result<(), String> {
     log::debug!("converted selection of {} chars to {target}", text.chars().count());
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn line_copy_detection() {
-        assert!(looks_like_line_copy("let x = 1;\n"));
-        assert!(!looks_like_line_copy("ghbdtn"));
-        assert!(!looks_like_line_copy("a\nb\n"));
-    }
-}

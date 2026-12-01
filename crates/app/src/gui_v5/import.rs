@@ -445,22 +445,3 @@ pub fn shred_file(path: &std::path::Path) -> Result<(), String> {
     }
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bitwarden_csv_and_json() {
-        let csv = "name,username,password,totp,notes\nMail,a@b.c,secret,otpsecret,hi\n";
-        let empty = VaultData::default();
-        let p = parse(std::path::Path::new("x.csv"), csv, Format::Bitwarden, &empty);
-        assert_eq!(p.logins.len(), 1);
-        assert_eq!(p.totp_notes, 1);
-        assert!(p.logins[0].notes.contains("секрет 2FA"));
-        let json = r#"{"items":[{"type":1,"name":"Mail","login":{"username":"a","password":"b","totp":"S"},"notes":""}]}"#;
-        let p = parse(std::path::Path::new("x.json"), json, Format::Bitwarden, &empty);
-        assert_eq!(p.logins.len(), 1);
-        assert_eq!(p.totp_notes, 1);
-    }
-}

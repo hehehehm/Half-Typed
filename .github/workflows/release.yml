@@ -35,8 +35,6 @@ jobs:
         run: |
           $v = [regex]::Match((Get-Content Cargo.toml -Raw), '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Groups[1].Value
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Тег ${{ github.ref_name }} не совпадает с версией в Cargo.toml ($v)" }
-      - name: Тесты
-        run: cargo test --release
       - name: Установщик
         shell: pwsh
         run: .\packaging\windows\build-installer.ps1

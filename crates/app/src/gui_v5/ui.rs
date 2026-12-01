@@ -9,7 +9,7 @@ use super::{
 use crate::gui::{App, Focus, Tab};
 use crate::ui_style as st;
 use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
-use layout_keeper_core::score::Boldness;
+use layout_keeper_core::Boldness;
 use layout_keeper_core::Lang;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

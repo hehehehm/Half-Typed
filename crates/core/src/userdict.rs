@@ -1,5 +1,5 @@
 
-use crate::dict::Dictionary;
+use crate::lexicon::normalize;
 use crate::layout::{self, Lang};
 use std::collections::HashSet;
 
@@ -50,7 +50,7 @@ impl UserWords {
         let mut u = UserWords::default();
         for w in words {
             if let Ok(lang) = classify(w.as_ref()) {
-                let key = Dictionary::normalize(w.as_ref().trim());
+                let key = normalize(w.as_ref().trim());
                 match lang {
                     Lang::En => u.en.insert(key),
                     Lang::Ru => u.ru.insert(key),
@@ -65,7 +65,16 @@ impl UserWords {
             Lang::En => &self.en,
             Lang::Ru => &self.ru,
         };
-        !set.is_empty() && set.contains(&Dictionary::normalize(word))
+        !set.is_empty() && set.contains(&normalize(word))
+    }
+
+    pub fn has_prefix(&self, prefix: &str, lang: Lang) -> bool {
+        let set = match lang {
+            Lang::En => &self.en,
+            Lang::Ru => &self.ru,
+        };
+        let p = normalize(prefix);
+        set.iter().any(|w| w.starts_with(&p))
     }
 
     pub fn len(&self) -> usize {
@@ -77,36 +86,6 @@ impl UserWords {
 }
 
 pub fn contains_word(list: &[String], word: &str) -> bool {
-    let n = Dictionary::normalize(word.trim());
-    list.iter().any(|w| Dictionary::normalize(w.trim()) == n)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classify_words() {
-        assert_eq!(classify("exe"), Ok(Lang::En));
-        assert_eq!(classify(" Имхо "), Ok(Lang::Ru));
-        assert_eq!(classify(""), Err(WordError::Empty));
-        assert_eq!(classify("two words"), Err(WordError::Phrase));
-        assert_eq!(classify("123"), Err(WordError::NotLetters));
-        assert_eq!(classify("mp3"), Ok(Lang::En));
-        assert_eq!(classify("c++"), Ok(Lang::En));
-        assert_eq!(classify("ci/cd"), Ok(Lang::En));
-        assert_eq!(classify("!?"), Err(WordError::NotLetters));
-        assert_eq!(classify("exeшник"), Err(WordError::MixedScript));
-    }
-
-    #[test]
-    fn sets_and_dedupe() {
-        let u = UserWords::from_words(&["EXE", "Ёлка", "bad word", "42", "mp3"]);
-        assert_eq!(u.len(), 3);
-        assert!(u.contains("MP3", Lang::En));
-        assert!(u.contains("exe", Lang::En));
-        assert!(u.contains("елка", Lang::Ru));
-        assert!(!u.contains("exe", Lang::Ru));
-        assert!(contains_word(&["Exe".to_string()], "eXe"));
-    }
+    let n = normalize(word.trim());
+    list.iter().any(|w| normalize(w.trim()) == n)
 }

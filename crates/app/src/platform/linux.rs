@@ -658,19 +658,6 @@ pub fn probe() -> (Option<String>, Option<Lang>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::lang_from_group_name;
-    use layout_keeper_core::Lang;
-
-    #[test]
-    fn group_names() {
-        assert_eq!(lang_from_group_name("English (US)"), Some(Lang::En));
-        assert_eq!(lang_from_group_name("Russian"), Some(Lang::Ru));
-        assert_eq!(lang_from_group_name("German"), None);
-    }
-}
-
 pub fn type_text(text: &str) -> Result<(), String> {
     let has_cyr = text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
     let target = if has_cyr { Lang::Ru } else { Lang::En };

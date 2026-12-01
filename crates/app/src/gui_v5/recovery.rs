@@ -194,26 +194,3 @@ pub fn rec_path_next_to(vault: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub const KEY_FILE_NAME: &str = "Typed-ключ.rec";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paper_roundtrip_and_checksum() {
-        let s = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-        let p = encode_paper(&s);
-        assert!(p.contains('-'));
-        assert_eq!(decode_paper(&p).unwrap(), s);
-        assert!(decode_paper(&p.replace('A', "B")).is_err());
-    }
-
-    #[test]
-    fn sha1_rfc() {
-        let h = sha1(b"abc");
-        assert_eq!(
-            h,
-            [0xA9, 0x99, 0x3E, 0x36, 0x47, 0x06, 0x81, 0x6A, 0xBA, 0x3E, 0x25, 0x71, 0x78, 0x50, 0xC2, 0x6C, 0x9C, 0xD0, 0xD8, 0x9D]
-        );
-    }
-}

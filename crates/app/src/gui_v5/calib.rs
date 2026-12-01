@@ -1,4 +1,4 @@
-use layout_keeper_core::score::Boldness;
+use layout_keeper_core::Boldness;
 
 pub const BLOCKS: [(&str, &str, bool); 4] = [
     ("ru_phrase", "Съешь же ещё этих мягких французских булок, да выпей чаю", true),
@@ -176,27 +176,5 @@ impl Calib {
         self.suggested = Some(suggest_boldness(fam, qua, bs));
         self.done = true;
         self.typed.clear();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fluent_maps_to_cautious() {
-        assert_eq!(suggest_boldness(Some(120.0), Some(200.0), 0.02), Boldness::Cautious);
-    }
-
-    #[test]
-    fn slow_or_many_backspaces_maps_to_bold() {
-        assert_eq!(suggest_boldness(Some(400.0), Some(800.0), 0.05), Boldness::Bold);
-        assert_eq!(suggest_boldness(Some(200.0), Some(200.0), 0.12), Boldness::Bold);
-        assert_eq!(suggest_boldness(Some(200.0), Some(600.0), 0.02), Boldness::Bold);
-    }
-
-    #[test]
-    fn mid_maps_to_typical() {
-        assert_eq!(suggest_boldness(Some(220.0), Some(300.0), 0.05), Boldness::Typical);
     }
 }

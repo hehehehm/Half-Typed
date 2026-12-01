@@ -190,9 +190,9 @@ fn real_main() -> Result<(), String> {
                 "typo-context" | "use_context" => cfg.use_context = on_off(val)?,
                 "typo-level" | "typo_level" => {
                     cfg.typo_level = match val {
-                        "cautious" => layout_keeper_core::typo::Level::Cautious,
-                        "normal" => layout_keeper_core::typo::Level::Normal,
-                        "aggressive" => layout_keeper_core::typo::Level::Aggressive,
+                        "cautious" => layout_keeper_core::TypoLevel::Cautious,
+                        "normal" => layout_keeper_core::TypoLevel::Normal,
+                        "aggressive" => layout_keeper_core::TypoLevel::Aggressive,
                         _ => return Err("typo-level: cautious | normal | aggressive".into()),
                     }
                 }

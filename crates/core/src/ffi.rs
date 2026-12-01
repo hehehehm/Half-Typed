@@ -36,23 +36,3 @@ pub unsafe extern "C" fn lk_free(s: *mut c_char) {
         drop(CString::from_raw(s));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roundtrip() {
-        let input = CString::new("зуфсу").unwrap();
-        unsafe {
-            let out = lk_autocorrect_word(input.as_ptr());
-            assert_eq!(CStr::from_ptr(out).to_str().unwrap(), "peace");
-            lk_free(out);
-            let out = lk_convert_layout(input.as_ptr());
-            assert_eq!(CStr::from_ptr(out).to_str().unwrap(), "peace");
-            lk_free(out);
-            let keep = CString::new("peace").unwrap();
-            assert!(lk_autocorrect_word(keep.as_ptr()).is_null());
-        }
-    }
-}

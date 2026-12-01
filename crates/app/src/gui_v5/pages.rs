@@ -4,7 +4,7 @@ use crate::gui::{App, AppMode, AppsPane, Focus, HotkeySlot, PendingDelete, Tab};
 use crate::icons::basename;
 use crate::vault_ui::Edit;
 use eframe::egui::{self, Rounding, Stroke, Vec2};
-use layout_keeper_core::score::Boldness;
+use layout_keeper_core::Boldness;
 use layout_keeper_core::{userdict, Lang};
 use layout_keeper_core::vault::{Card, Login};
 use zeroize::Zeroizing;

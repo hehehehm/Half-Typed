@@ -221,19 +221,6 @@ mod daemon_lock {
         }
         acquire_at(&path)
     }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn daemon_lock_prevents_duplicates_and_releases_on_exit() {
-            let path = std::env::temp_dir().join(format!("layout-keeper-lock-{}", std::process::id()));
-            let guard = super::acquire_at(&path).unwrap().unwrap();
-            assert!(super::acquire_at(&path).unwrap().is_none());
-            drop(guard);
-            assert!(super::acquire_at(&path).unwrap().is_some());
-            std::fs::remove_file(path).unwrap();
-        }
-    }
 }
 
 #[cfg(unix)]

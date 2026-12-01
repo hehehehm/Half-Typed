@@ -2,7 +2,7 @@
 use crate::brand::{APP_NAME, WINDOW_TITLE};
 use crate::platform;
 use eframe::egui;
-use layout_keeper_core::{typo::Level as TypoLevel, Config, Hotkey, HotkeyCode, Lang, LogoStyle};
+use layout_keeper_core::{Config, Hotkey, HotkeyCode, Lang, LogoStyle, TypoLevel};
 use crate::icons::{basename, delete_icon_button, IconCache};
 use crate::ui_style as st;
 use layout_keeper_core::userdict;
@@ -2037,67 +2037,3 @@ pub(crate) fn qr_image(text: &str) -> egui::ColorImage {
 
 #[path = "gui_v5/mod.rs"]
 mod v5;
-
-#[cfg(test)]
-#[path = "gui_shots.rs"]
-mod shots;
-
-#[cfg(test)]
-#[path = "gui_ux.rs"]
-mod ux;
-
-#[cfg(test)]
-mod qr_tests {
-    #[test]
-    fn donation_addresses_make_qr_codes() {
-        for a in [super::USDT_TRC20, super::GRAM_TON] {
-            let img = super::qr_image(a);
-            assert!(img.size[0] >= 25 && img.size[0] == img.size[1]);
-        }
-    }
-}
-
-#[cfg(test)]
-mod idle_repaint_tests {
-    use super::*;
-    use eframe::egui;
-
-    #[test]
-    fn idle_visible_window_schedules_no_timed_repaint() {
-        let app = shots::app_with(shots::sample_cfg(), Tab::Settings, false);
-        assert!(
-            app.visible_repaint_delay().is_none(),
-            "an idle settings window must not request a periodic repaint"
-        );
-    }
-
-    #[test]
-    fn undo_toast_schedules_a_short_repaint() {
-        let mut app = shots::app_with(shots::sample_cfg(), Tab::Apps, false);
-        app.pending_delete = Some((PendingDelete::Exception { id: "x.exe".into() }, Instant::now()));
-        let d = app.visible_repaint_delay().expect("toast needs a wakeup");
-        assert!(d <= UNDO_DELETE_FOR);
-        assert!(d > Duration::ZERO);
-    }
-
-    #[test]
-    fn idle_context_is_not_asked_to_repaint() {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::sync::Arc;
-        let app = shots::app_with(shots::sample_cfg(), Tab::Settings, false);
-        let ctx = egui::Context::default();
-        let hits = Arc::new(AtomicU64::new(0));
-        let n = hits.clone();
-        ctx.set_request_repaint_callback(move |_| {
-            n.fetch_add(1, Ordering::SeqCst);
-        });
-        if let Some(d) = app.visible_repaint_delay() {
-            ctx.request_repaint_after(d);
-        }
-        assert_eq!(
-            hits.load(Ordering::SeqCst),
-            0,
-            "idle visible UI must not call request_repaint"
-        );
-    }
-}

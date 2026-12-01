@@ -19,6 +19,7 @@ mod digest;
 mod gui;
 mod icons;
 mod logos;
+mod overlay;
 mod platform;
 mod selection;
 mod tray;

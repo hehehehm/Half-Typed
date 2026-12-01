@@ -10,6 +10,7 @@ pub enum Input {
     Hotkey,
     Undo,
     Summon,
+    Pause,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,7 @@ pub struct Controller {
     last_reload_check: Instant,
     launches_dirty: bool,
     last_launch_save: Instant,
+    last_correction: Option<(String, String)>,
 }
 
 const EXPECT_WINDOW: Duration = Duration::from_secs(5);
@@ -52,6 +54,7 @@ impl Controller {
             last_reload_check: Instant::now(),
             launches_dirty: false,
             last_launch_save: Instant::now(),
+            last_correction: None,
         }
     }
 
@@ -61,6 +64,14 @@ impl Controller {
 
     pub fn summon_hotkey(&self) -> Hotkey {
         self.config.summon_hotkey
+    }
+
+    pub fn pause_hotkey(&self) -> Option<Hotkey> {
+        self.config.pause_hotkey
+    }
+
+    pub fn take_last_correction(&mut self) -> Option<(String, String)> {
+        self.last_correction.take()
     }
 
     pub fn undo_hotkey(&self) -> Hotkey {
@@ -103,7 +114,7 @@ impl Controller {
         self.engine.current_len()
     }
 
-    fn active_is_exception(&self) -> bool {
+    pub fn active_is_exception(&self) -> bool {
         self.app.as_deref().is_some_and(|a| is_own_app(a) || self.config.is_exception(a))
     }
 
@@ -233,6 +244,11 @@ impl Controller {
         if matches!(input, Input::Summon) {
             return vec![Command::SummonGui];
         }
+        if matches!(input, Input::Pause) {
+            self.config.paused = !self.config.paused;
+            self.save();
+            return vec![];
+        }
         if self.active_is_exception() {
             self.engine.reset();
             return vec![];
@@ -251,13 +267,18 @@ impl Controller {
                 }
             },
             Input::Undo => self.engine.undo_last(self.layout.unwrap_or(Lang::En)),
-            Input::Summon => return vec![Command::SummonGui],
+            Input::Summon | Input::Pause => return vec![],
         };
         let nudge = self.engine.take_layout_nudge();
         self.save_learned();
         match rep {
             Some(r) => {
                 self.replacement_pending = true;
+                if matches!(input, Input::Key { .. } | Input::Hotkey) {
+                    if let Some((typed, fixed)) = self.engine.last_correction() {
+                        self.last_correction = Some((typed.to_string(), fixed.to_string()));
+                    }
+                }
                 vec![Command::Replace(r)]
             }
             None => {
@@ -610,6 +631,36 @@ mod tests {
         c.tick(Some("org.keepassxc.KeePassXC"), Some(Lang::En));
         assert_eq!(c.on_input(Input::Summon), vec![Command::SummonGui]);
         assert!(c.on_input(Input::Hotkey).is_empty());
+    }
+
+    #[test]
+    fn pause_toggles_and_skips_keys() {
+        let mut c = ctl();
+        c.tick(Some("chat"), Some(Lang::En));
+        assert!(!c.config.paused);
+        assert_eq!(c.on_input(Input::Pause), vec![]);
+        assert!(c.config.paused);
+        assert!(typ(&mut c, "ghbdtn ").is_empty());
+        assert_eq!(c.on_input(Input::Pause), vec![]);
+        assert!(!c.config.paused);
+        assert!(matches!(typ(&mut c, "ghbdtn ").as_slice(), [Command::Replace(_)]));
+    }
+
+    #[test]
+    fn pause_works_on_exception_app() {
+        let mut c = ctl();
+        c.tick(Some("org.keepassxc.KeePassXC"), Some(Lang::En));
+        assert_eq!(c.on_input(Input::Pause), vec![]);
+        assert!(c.config.paused);
+    }
+
+    #[test]
+    fn last_correction_follows_replace() {
+        let mut c = ctl();
+        c.tick(Some("chat"), Some(Lang::Ru));
+        typ(&mut c, "ghbdtn ");
+        assert_eq!(c.take_last_correction(), Some(("ghbdtn".into(), "привет".into())));
+        assert_eq!(c.take_last_correction(), None);
     }
     #[test]
     fn single_letters_follow_current_app_assignment() {

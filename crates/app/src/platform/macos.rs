@@ -605,6 +605,7 @@ fn handle_key(st: &mut State, kc: u16, flags: u64) -> bool {
         st.ctl.replace_failed();
     }
     let mods = flags & (FLAG_CTRL | FLAG_ALT | FLAG_CMD) != 0;
+    crate::overlay::dismiss();
     if let Some(code) = kc_to_hotkey_code(kc) {
         let ctrl = flags & FLAG_CTRL != 0;
         let alt = flags & FLAG_ALT != 0;
@@ -620,6 +621,10 @@ fn handle_key(st: &mut State, kc: u16, flags: u64) -> bool {
         }
         if st.ctl.summon_hotkey().matches(code, ctrl, alt, shift, meta) {
             st.pending.extend(st.ctl.on_input(Input::Summon));
+            return true;
+        }
+        if st.ctl.pause_hotkey().is_some_and(|h| h.matches(code, ctrl, alt, shift, meta)) {
+            st.pending.extend(st.ctl.on_input(Input::Pause));
             return true;
         }
     }
@@ -691,6 +696,9 @@ unsafe extern "C" fn tap_cb(_p: CGEventTapProxy, ty: u32, ev: CGEventRef, _i: *m
                                     } else if st.ctl.summon_hotkey().is_both_shifts() {
                                         let c = st.ctl.on_input(Input::Summon);
                                         st.pending.extend(c);
+                                    } else if st.ctl.pause_hotkey().is_some_and(|h| h.is_both_shifts()) {
+                                        let c = st.ctl.on_input(Input::Pause);
+                                        st.pending.extend(c);
                                     }
                                 }
                             }
@@ -703,6 +711,9 @@ unsafe extern "C" fn tap_cb(_p: CGEventTapProxy, ty: u32, ev: CGEventRef, _i: *m
                                         st.pending.extend(c);
                                     } else if st.ctl.summon_hotkey().is_both_shifts() {
                                         let c = st.ctl.on_input(Input::Summon);
+                                        st.pending.extend(c);
+                                    } else if st.ctl.pause_hotkey().is_some_and(|h| h.is_both_shifts()) {
+                                        let c = st.ctl.on_input(Input::Pause);
                                         st.pending.extend(c);
                                     }
                                 }
@@ -832,7 +843,12 @@ fn flush() {
             Command::SwitchLayout(l) => switch_to(*l),
             Command::Replace(r) => match replace(r) {
                 Ok(()) => {
-                    with_state(|st| st.ctl.replace_succeeded(r.target));
+                    with_state(|st| {
+                        st.ctl.replace_succeeded(r.target);
+                        if let Some((typed, fixed)) = st.ctl.take_last_correction() {
+                            crate::overlay::show_correction(&typed, &fixed);
+                        }
+                    });
                     true
                 }
                 Err(e) => { log::warn!("replacement skipped: {e}"); false }

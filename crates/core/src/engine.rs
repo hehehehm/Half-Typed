@@ -336,6 +336,15 @@ impl Engine {
         self.layout_nudge.take()
     }
 
+    pub fn last_correction(&self) -> Option<(&str, &str)> {
+        let last = self.last.as_ref()?;
+        let typed = last.fix.as_ref()?.typed.as_str();
+        if typed == last.word {
+            return None;
+        }
+        Some((typed, last.word.as_str()))
+    }
+
     fn drop_context(&mut self) {
         self.last = None;
         self.history.clear();

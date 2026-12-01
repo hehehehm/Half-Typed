@@ -448,6 +448,9 @@ impl Daemon {
             Ok(n) => {
                 self.echo += n;
                 self.ctl.replace_succeeded(r.target);
+                if let Some((typed, fixed)) = self.ctl.take_last_correction() {
+                    crate::overlay::show_correction(&typed, &fixed);
+                }
                 log::debug!("replaced {} chars with {} chars, layout {}", r.delete, r.insert.chars().count(), r.target);
             }
             Err(e) => {
@@ -470,6 +473,9 @@ impl Daemon {
             }
             if self.ctl.summon_hotkey().matches(code, c, a, s, m) {
                 return Some(Input::Summon);
+            }
+            if self.ctl.pause_hotkey().is_some_and(|h| h.matches(code, c, a, s, m)) {
+                return Some(Input::Pause);
             }
         }
         let modifiers = self.mods.shortcut();
@@ -504,6 +510,7 @@ impl Daemon {
 
     fn on_raw(&mut self, ev: RawEvent) {
         if ev.kind == BUTTON_PRESS {
+            crate::overlay::dismiss();
             if self.pending.take().is_some() { self.ctl.replace_failed(); }
             let cmds = self.ctl.on_input(Input::Key { key: Key::Reset, modifiers: false });
             self.run_commands(cmds);
@@ -522,6 +529,9 @@ impl Daemon {
                     } else if self.ctl.summon_hotkey().is_both_shifts() {
                         let cmds = self.ctl.on_input(Input::Summon);
                         self.run_commands(cmds);
+                    } else if self.ctl.pause_hotkey().is_some_and(|h| h.is_both_shifts()) {
+                        let cmds = self.ctl.on_input(Input::Pause);
+                        self.run_commands(cmds);
                     }
                 }
             }
@@ -538,6 +548,7 @@ impl Daemon {
             self.echo -= 1;
             return;
         }
+        crate::overlay::dismiss();
         if (XK_SHIFT_L..=XK_SUPER_R).contains(&ks) || ks == XK_ISO_LEVEL3_SHIFT || ks == XK_CAPS_LOCK {
             return;
         }
@@ -605,6 +616,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         }
     };
     log::info!("running on X11 (keys: {})", if keys_ok { "XRecord" } else { "off" });
+    let tray = crate::tray::start_daemon_tray(0, linux_tray_cmd);
     let mut d = Daemon { x, ctl, mods: Mods::default(), echo: 0, pending: None };
     let tick_every = Duration::from_millis(120);
     let mut last_tick = Instant::now() - tick_every;
@@ -622,7 +634,18 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         if last_tick.elapsed() >= tick_every {
             last_tick = Instant::now();
             d.tick();
+            if let Some(t) = &tray {
+                t.set_badge(d.ctl.current_layout(), d.ctl.config.paused, d.ctl.active_is_exception());
+            }
         }
+    }
+}
+
+fn linux_tray_cmd(cmd: crate::tray::TrayCmd) {
+    match cmd {
+        crate::tray::TrayCmd::Show => crate::platform::spawn_settings_gui_panel(),
+        crate::tray::TrayCmd::ShowVault => crate::platform::spawn_settings_gui_vault(),
+        crate::tray::TrayCmd::Quit => std::process::exit(0),
     }
 }
 

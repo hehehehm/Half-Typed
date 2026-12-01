@@ -471,6 +471,8 @@ fn match_hotkey(st: &State, vk: u32) -> Option<Input> {
         Some(Input::Hotkey)
     } else if st.ctl.summon_hotkey().matches(code, c, a, s, m) {
         Some(Input::Summon)
+    } else if st.ctl.pause_hotkey().is_some_and(|h| h.matches(code, c, a, s, m)) {
+        Some(Input::Pause)
     } else {
         None
     }
@@ -502,6 +504,8 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
                 enqueue(st, Input::Hotkey);
             } else if st.ctl.summon_hotkey().is_both_shifts() {
                 enqueue(st, Input::Summon);
+            } else if st.ctl.pause_hotkey().is_some_and(|h| h.is_both_shifts()) {
+                enqueue(st, Input::Pause);
             }
         }
         return false;
@@ -509,6 +513,7 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
     if !down || is_modifier(vk) {
         return false;
     }
+    crate::overlay::dismiss();
     if let Some(input) = match_hotkey(st, vk) {
         enqueue(st, input);
         st.word_lang = None;
@@ -589,6 +594,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             STATE.with(|s| {
                 if let Ok(mut g) = s.try_borrow_mut() {
                     if let Some(st) = g.as_mut() {
+                        crate::overlay::dismiss();
                         if st.pending.iter().any(|c| matches!(c, Command::Replace(_))) {
                             st.ctl.replace_failed();
                         }
@@ -620,6 +626,9 @@ fn flush() {
                     STATE.with(|s| {
                         if let Some(st) = s.borrow_mut().as_mut() {
                             st.ctl.replace_succeeded(r.target);
+                            if let Some((typed, fixed)) = st.ctl.take_last_correction() {
+                                crate::overlay::show_correction(&typed, &fixed);
+                            }
                         }
                     });
                     log::debug!("replaced {} chars with {} chars, layout {}", r.delete, r.insert.chars().count(), r.target);
@@ -861,7 +870,7 @@ static DAEMON_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 fn on_tray_cmd(cmd: crate::tray::TrayCmd) {
     use crate::tray::TrayCmd;
     match cmd {
-        TrayCmd::Show => show_settings(false),
+        TrayCmd::Show => crate::platform::spawn_settings_gui_panel(),
         TrayCmd::ShowVault => show_settings(true),
         TrayCmd::Quit => quit_everything(),
     }
@@ -964,6 +973,13 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 WM_TIMER => {
                     flush();
                     tick();
+                    if let Some(t) = &tray {
+                        STATE.with(|s| {
+                            if let Some(st) = s.borrow().as_ref() {
+                                t.set_badge(st.ctl.current_layout(), st.ctl.config.paused, st.ctl.active_is_exception());
+                            }
+                        });
+                    }
                 }
                 _ => {
                     TranslateMessage(&msg);

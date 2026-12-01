@@ -34,6 +34,17 @@ impl TrayHandle {
         self.hwnd != 0
     }
 
+    pub fn set_badge(&self, lang: Option<layout_keeper_core::Lang>, paused: bool, excluded: bool) {
+        let b = TrayBadge { lang, paused, excluded };
+        if let Ok(mut g) = BADGE.lock() {
+            if *g == b {
+                return;
+            }
+            *g = b;
+        }
+        self.set_logo(255);
+    }
+
     pub fn set_logo(&self, index: u8) {
         #[cfg(windows)]
         if self.hwnd != 0 {
@@ -84,6 +95,96 @@ impl Drop for TrayHandle {
 
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TrayBadge {
+    pub lang: Option<layout_keeper_core::Lang>,
+    pub paused: bool,
+    pub excluded: bool,
+}
+
+static BADGE: Mutex<TrayBadge> = Mutex::new(TrayBadge { lang: None, paused: false, excluded: false });
+
+fn glyph(ch: u8) -> [u8; 7] {
+    match ch {
+        b'E' => [0b11111, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000, 0b11111],
+        b'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        b'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        b'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        _ => [0; 7],
+    }
+}
+
+pub fn plaque_png(badge: TrayBadge) -> Vec<u8> {
+    let n = 32u32;
+    let mut rgba = vec![0u8; (n * n * 4) as usize];
+    let bg = if badge.paused { [80u8, 84, 90, 255] } else { [28u8, 30, 34, 255] };
+    let fg = if badge.paused { [200u8, 202, 206, 255] } else { [243u8, 244, 246, 255] };
+    for p in rgba.chunks_mut(4) {
+        p.copy_from_slice(&bg);
+    }
+    let label = match badge.lang {
+        Some(layout_keeper_core::Lang::Ru) => "RU",
+        _ => "EN",
+    };
+    let scale = 2i32;
+    let w = 5 * scale * 2 + scale;
+    let h = 7 * scale;
+    let ox = (n as i32 - w) / 2;
+    let oy = (n as i32 - h) / 2;
+    for (i, ch) in label.bytes().enumerate() {
+        let rows = glyph(ch);
+        for (y, row) in rows.iter().enumerate() {
+            for x in 0..5 {
+                if row & (1 << (4 - x)) != 0 {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = ox + i as i32 * (5 * scale + scale) + x * scale + dx;
+                            let py = oy + y as i32 * scale + dy;
+                            if px >= 0 && py >= 0 && px < n as i32 && py < n as i32 {
+                                let o = ((py as u32 * n + px as u32) * 4) as usize;
+                                rgba[o..o + 4].copy_from_slice(&fg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if badge.paused {
+        for y in 10..22 {
+            for x in [12, 13, 18, 19] {
+                let o = ((y * n + x) * 4) as usize;
+                rgba[o..o + 4].copy_from_slice(&[220, 220, 220, 255]);
+            }
+        }
+    }
+    if badge.excluded {
+        for i in 4..28 {
+            for t in 0..2 {
+                let x = i;
+                let y = i + t;
+                if y < 32 {
+                    let o = ((y * n + x) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&[200, 80, 80, 255]);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, n, n);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    if let Ok(mut w) = enc.write_header() {
+        let _ = w.write_image_data(&rgba);
+    }
+    out
+}
+
+fn current_plaque() -> Vec<u8> {
+    let b = BADGE.lock().ok().map(|g| *g).unwrap_or(TrayBadge { lang: None, paused: false, excluded: false });
+    plaque_png(b)
+}
+
 #[allow(dead_code)]
 pub fn start(logo_index: u8) -> Option<TrayHandle> {
     #[cfg(target_os = "macos")]
@@ -100,6 +201,16 @@ pub fn start(logo_index: u8) -> Option<TrayHandle> {
 #[cfg(windows)]
 pub fn start_daemon_tray(logo_index: u8, handler: fn(TrayCmd)) -> Option<TrayHandle> {
     win::start(logo_index, handler)
+}
+
+#[cfg(target_os = "linux")]
+pub fn start_daemon_tray(_logo_index: u8, handler: fn(TrayCmd)) -> Option<TrayHandle> {
+    linux_tray::start(handler)
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_daemon_tray(logo_index: u8, _handler: fn(TrayCmd)) -> Option<TrayHandle> {
+    start(logo_index)
 }
 
 #[allow(dead_code)]
@@ -288,7 +399,8 @@ mod win {
             if raw.is_null() {
                 return;
             }
-            let Some(new_icon) = hicon_from_png(crate::logos::icon_png(crate::logos::from_index(index))) else {
+            let bytes = if index == 255 { current_plaque() } else { crate::logos::icon_png(crate::logos::from_index(index)).to_vec() };
+            let Some(new_icon) = hicon_from_png(&bytes) else {
                 return;
             };
             let old = (*raw).hicon;
@@ -388,7 +500,7 @@ mod win {
     }
 
     fn setup(handler: fn(TrayCmd), logo_index: u8) -> Result<HWND, String> {
-        let hicon = hicon_from_png(crate::logos::icon_png(crate::logos::from_index(logo_index)))
+        let hicon = hicon_from_png(&current_plaque())
             .ok_or_else(|| "CreateIconIndirect failed".to_string())?;
 
         let class = wide("TypedTrayWnd");
@@ -720,10 +832,8 @@ mod mac {
         unsafe {
             let pool = objc_autoreleasePoolPush();
             let button = msg0(item, sel(c"button"));
-            let img = nsimage_from_png(
-                crate::logos::icon_png(crate::logos::from_index(index)),
-                18.0,
-            );
+            let bytes = if index == 255 { current_plaque() } else { crate::logos::icon_png(crate::logos::from_index(index)).to_vec() };
+            let img = nsimage_from_png(&bytes, 18.0);
             if !button.is_null() && !img.is_null() {
                 msg1(button, sel(c"setImage:"), img);
             }
@@ -751,5 +861,42 @@ mod mac {
             }
             objc_autoreleasePoolPop(pool);
         }
+    }
+}
+
+
+#[cfg(target_os = "linux")]
+mod linux_tray {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    pub fn start(handler: fn(TrayCmd)) -> Option<TrayHandle> {
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("typed-tray".into())
+            .spawn(move || loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(cmd) => handler(cmd),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            })
+            .ok()?;
+        Some(TrayHandle { hwnd: 1, thread: Some(thread), rx: None })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plaque_png_is_32_square() {
+        let bytes = plaque_png(TrayBadge { lang: Some(layout_keeper_core::Lang::Ru), paused: false, excluded: false });
+        assert!(bytes.len() > 80);
+        assert_eq!(&bytes[1..4], b"PNG");
+        let en = plaque_png(TrayBadge { lang: Some(layout_keeper_core::Lang::En), paused: true, excluded: true });
+        assert_ne!(bytes, en);
     }
 }

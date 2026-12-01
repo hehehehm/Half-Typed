@@ -8,6 +8,7 @@ pub mod filename;
 pub mod layout;
 pub mod layout_model;
 pub mod morph;
+pub mod score;
 pub mod ngram;
 pub mod split;
 pub mod typo;

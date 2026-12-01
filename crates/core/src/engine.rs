@@ -4,6 +4,7 @@ use crate::dict::{self, Dictionary};
 use crate::filename;
 use crate::layout::{self, Lang};
 use crate::layout_model;
+use crate::score::{self, ScoreParams};
 use crate::morph;
 use crate::ngram::Context;
 use crate::split;
@@ -111,6 +112,7 @@ pub struct EngineOptions {
     pub never_typo: HashSet<String>,
     pub undone_once: HashSet<String>,
     pub use_context: bool,
+    pub score: ScoreParams,
 }
 
 pub const TYPO_REASON: &str = "typo fix";
@@ -124,24 +126,24 @@ pub const HAND_SHIFT_REASON: &str = "home-row hand shift";
 pub const SPACE_REASON: &str = "missing space after a function word";
 pub const LAYOUT_MODEL_REASON: &str = "letter model: typed in the other layout";
 pub const LAYOUT_MODEL_KEEP: &str = "letter model: not sure about the other layout";
-pub const LAYOUT_PRIOR_START: f32 = 0.15;
-pub const LAYOUT_PRIOR_SAME: f32 = 0.03;
-pub const LAYOUT_PRIOR_SWITCH_SPAN: f32 = 0.45;
-pub const LAYOUT_PRIOR_WINDOW: usize = 6;
-pub const LAYOUT_VETO_P: f32 = 0.17;
-pub const LAYOUT_VETO_P_UNKNOWN: f32 = 0.02;
 pub const LAYOUT_RETRO_MAX_WORDS: usize = 3;
-pub const LAYOUT_RESCUE_RANKED_MAX_LETTERS: usize = 4;
-pub const LAYOUT_RESCUE_P: f32 = 0.98;
-pub const LAYOUT_RESCUE_MIN_LETTERS: usize = 3;
 pub const LAYOUT_RETRO_PRIOR: f32 = 0.5;
-pub const LAYOUT_RETRO_P: f32 = 0.5;
+pub const LAYOUT_PRIOR_WINDOW: usize = 6;
+pub const TYPO_SCORE_KEEP: &str = "score: real word, typo not likely enough";
+const RESCUABLE_KEEPS: [&str; 4] = [
+    "not confident",
+    "known word in current layout",
+    "known word form in current layout",
+    LAYOUT_MODEL_KEEP,
+];
+pub const RESCUE_MIN_LETTERS: usize = 4;
+const KNOWN_KEEPS: [&str; 2] = ["known word in current layout", "known word form in current layout"];
 const FILE_NAME_REASON: &str = "file name typed in the other layout";
 const USER_WORD_REASON: &str = "converted form is a user word";
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        Self { autocorrect: true, convert_single_letters: true, preferred_lang: None, skip_urls_emails: true, skip_tokens_with_digits: true, min_word_len: 2, user_words: UserWords::default(), fix_typos: false, never_correct: HashSet::new(), undo_on_backspace: true, fix_missing_spaces: true, typo_level: typo::Level::default(), never_typo: HashSet::new(), undone_once: HashSet::new(), use_context: true }
+        Self { autocorrect: true, convert_single_letters: true, preferred_lang: None, skip_urls_emails: true, skip_tokens_with_digits: true, min_word_len: 2, user_words: UserWords::default(), fix_typos: false, never_correct: HashSet::new(), undo_on_backspace: true, fix_missing_spaces: true, typo_level: typo::Level::default(), never_typo: HashSet::new(), undone_once: HashSet::new(), use_context: true, score: ScoreParams::default() }
     }
 }
 
@@ -805,6 +807,9 @@ impl Engine {
 
     fn sentence_scripts(&self, skip: usize) -> Option<Vec<Lang>> {
         let mut out = Vec::new();
+        if !self.options.use_context {
+            return Some(out);
+        }
         let mut seen = 0usize;
         for w in self.last.iter().chain(self.history.iter().rev()) {
             let b = &w.boundary;
@@ -831,43 +836,69 @@ impl Engine {
     fn layout_prior(&self, src: Lang, skip: usize) -> f32 {
         let scripts = self.sentence_scripts(skip).unwrap_or_default();
         let other = scripts.iter().filter(|&&l| l != src).count();
-        if scripts.is_empty() {
-            LAYOUT_PRIOR_START
-        } else {
-            LAYOUT_PRIOR_SAME + LAYOUT_PRIOR_SWITCH_SPAN * other as f32 / scripts.len() as f32
-        }
+        self.options.score.context_prior(scripts.len() - other, other)
+    }
+
+    fn word_evidence(&self, typed: &str, src: Lang, alt: &str, dst: Lang) -> f32 {
+        score::word_llr(trim_non_letters(alt), dst, &self.left_context(dst), trim_non_letters(typed), src, &self.left_context(src))
     }
 
     pub fn layout_probability(&self, token: &str) -> Option<f32> {
         let src = layout::detect_script(token)?;
         let ev = layout_model::evidence(token, src)?;
-        Some(ev.p(self.layout_prior(src, 0)))
+        let alt = layout::convert(token, src);
+        let w = self.word_evidence(token, src, &alt, src.other());
+        Some(score::layout_p(&ev, w, self.layout_prior(src, 0)))
     }
 
     fn layout_model_check(&self, token: &str, d: Decision) -> Decision {
         let Some(src) = layout::detect_script(token) else { return d };
-        let Some(ev) = layout_model::evidence(token, src) else { return d };
-        if ev.letters < 2 {
-            return d;
-        }
-        let p = ev.p(self.layout_prior(src, 0));
+        let sp = self.options.score;
         match &d {
-            Decision::Convert { target, reason, .. }
+            Decision::Convert { text, target, reason }
                 if *target != src && ![SPACE_REASON, FILE_NAME_REASON, USER_WORD_REASON].contains(reason) =>
             {
                 let core = trim_non_letters(token);
-                let caps_short = core.chars().count() <= LAYOUT_RESCUE_RANKED_MAX_LETTERS
-                    && core.chars().count() >= 2
-                    && core.chars().all(|c| c.is_alphabetic() && c.is_uppercase());
-                let limit = if caps_short || known_reading(core, src) { LAYOUT_VETO_P } else { LAYOUT_VETO_P_UNKNOWN };
-                if p < limit {
+                if core.contains('-') || core.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+                    return d;
+                }
+                let Some(ev) = layout_model::evidence(token, src) else { return d };
+                let w = self.word_evidence(token, src, text, *target);
+                if !sp.accept(score::layout_p(&ev, w, self.layout_prior(src, 0))) {
                     return Decision::Keep(LAYOUT_MODEL_KEEP);
                 }
                 d
             }
-            Decision::Keep("not confident") => {
-                if ev.letters >= LAYOUT_RESCUE_MIN_LETTERS && p >= LAYOUT_RESCUE_P && self.rescue_ok(token, src) {
-                    return Decision::Convert { text: layout::convert(token, src), target: src.other(), reason: LAYOUT_MODEL_REASON };
+            Decision::Convert { text, target, reason } if *target == src && *reason == TYPO_REASON => {
+                let core = trim_non_letters(token);
+                let n = Dictionary::normalize(core);
+                if dict::get(src).rank(&n).is_none() {
+                    return d;
+                }
+                let ctx = self.left_context(src);
+                let w = score::word_llr(trim_non_letters(text), src, &ctx, core, src, &ctx);
+                if !sp.accept(score::typo_p(core.chars().count(), w, sp.error_prior)) {
+                    return Decision::Keep(TYPO_SCORE_KEEP);
+                }
+                d
+            }
+            Decision::Keep(r) if RESCUABLE_KEEPS.contains(r) => {
+                let switched = self.after_auto_switch(src);
+                if KNOWN_KEEPS.contains(r) && !switched {
+                    return d;
+                }
+                let core = trim_non_letters(token);
+                if !switched && !layout::convert(core, src).contains('\'') && core.chars().count() < RESCUE_MIN_LETTERS {
+                    return d;
+                }
+                let Some(ev) = layout_model::evidence(token, src) else { return d };
+                if ev.letters < 2 || !self.rescue_ok(token, src) {
+                    return d;
+                }
+                let alt = layout::convert(token, src);
+                let w = self.word_evidence(token, src, &alt, src.other());
+                if sp.accept(score::layout_p(&ev, w, self.layout_prior(src, 0))) {
+                    return Decision::Convert { text: alt, target: src.other(), reason: LAYOUT_MODEL_REASON };
                 }
                 d
             }
@@ -878,22 +909,22 @@ impl Engine {
     fn rescue_ok(&self, token: &str, src: Lang) -> bool {
         let core = trim_non_letters(token);
         let letters: Vec<char> = core.chars().filter(|c| c.is_alphabetic()).collect();
-        if !natural_case(&letters) {
-            return false;
-        }
-        let d = dict::get(src);
-        let n = Dictionary::normalize(core);
-        if d.contains(core) || d.in_full_forms(&n) || d.rank(&n).is_some() {
+        if !natural_case(&letters) || !core.chars().all(|c| c.is_alphabetic() || c == '\'') {
             return false;
         }
         let conv = layout::convert(core, src);
-        let conv = trim_non_letters(&conv);
-        if layout::detect_script(conv) != Some(src.other()) || !known_reading(conv, src.other()) {
+        if !conv.chars().all(|c| c.is_alphabetic() || c == '\'') {
             return false;
         }
-        conv.contains('\'')
-            || letters.len() > LAYOUT_RESCUE_RANKED_MAX_LETTERS
-            || dict::get(src.other()).rank(&Dictionary::normalize(conv)).is_some_and(|r| r < SHORT_WORD_MAX_RANK)
+        layout::detect_script(&conv) == Some(src.other()) && known_reading(&conv, src.other())
+    }
+
+    fn after_auto_switch(&self, src: Lang) -> bool {
+        let Some(last) = self.last.as_ref() else { return false };
+        let Some(fix) = last.fix.as_ref() else { return false };
+        !last.boundary.contains(['.', '!', '?', '\n', '\r'])
+            && layout::detect_script(&last.word) == Some(src)
+            && layout::detect_script(&fix.typed) == Some(src.other())
     }
 
     fn retro_convert(&mut self, token: &str, decision: &Decision, boundary: char, already_typed: bool) -> Option<Replacement> {
@@ -933,10 +964,12 @@ impl Engine {
                 return None;
             }
             let ev = layout_model::evidence(prev, src)?;
-            if ev.p(LAYOUT_RETRO_PRIOR) < LAYOUT_RETRO_P {
+            let conv = layout::convert(prev, src);
+            let none = crate::ngram::Context::none();
+            let w = score::word_llr(trim_non_letters(&conv), src.other(), &none, core, src, &none);
+            if !self.options.score.accept(score::layout_p(&ev, w, LAYOUT_RETRO_PRIOR)) {
                 return None;
             }
-            let conv = layout::convert(prev, src);
             if !known_reading(trim_non_letters(&conv), src.other()) {
                 return None;
             }
@@ -2354,6 +2387,22 @@ mod tests {
         let mut e = engine();
         let r = type_str(&mut e, "Шэь ");
         assert_eq!(r.last().map(|x| x.insert.as_str()), Some("I'm "));
+    }
+
+    #[test]
+    fn next_word_after_a_switch_inside_a_russian_sentence() {
+        let mut e = typo_engine();
+        let r = type_str(&mut e, "фестиваль ыщтфк ");
+        assert_eq!(r.last().map(|x| x.insert.as_str()), Some("sonar "));
+        let r = type_str(&mut e, "yt ");
+        assert_eq!(r.last().map(|x| x.insert.as_str()), Some("не "));
+    }
+
+    #[test]
+    fn score_params_reach_the_engine() {
+        let mut e = typo_engine();
+        e.options.score.threshold = 0.999_999;
+        assert_eq!(type_str(&mut e, "законодательства ha "), vec![]);
     }
 
     #[test]

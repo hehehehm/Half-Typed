@@ -137,6 +137,16 @@ const RESCUABLE_KEEPS: [&str; 4] = [
     LAYOUT_MODEL_KEEP,
 ];
 pub const RESCUE_MIN_LETTERS: usize = 4;
+const HARD_KEEPS: [&str; 8] = [
+    "never correct (undone by the user)",
+    "user word in current layout",
+    "cli flag",
+    "url/email/path",
+    "file name",
+    "contains digits",
+    "known mat form",
+    "autocorrect disabled",
+];
 const KNOWN_KEEPS: [&str; 2] = ["known word in current layout", "known word form in current layout"];
 const FILE_NAME_REASON: &str = "file name typed in the other layout";
 const USER_WORD_REASON: &str = "converted form is a user word";
@@ -854,6 +864,13 @@ impl Engine {
     fn layout_model_check(&self, token: &str, d: Decision) -> Decision {
         let Some(src) = layout::detect_script(token) else { return d };
         let sp = self.options.score;
+        if let Decision::Keep(r) = &d {
+            if !HARD_KEEPS.contains(r) && self.after_auto_switch(src) {
+                if let Some(text) = self.switch_back(token, src) {
+                    return Decision::Convert { text, target: src.other(), reason: LAYOUT_MODEL_REASON };
+                }
+            }
+        }
         match &d {
             Decision::Convert { text, target, reason }
                 if *target != src && ![SPACE_REASON, FILE_NAME_REASON, USER_WORD_REASON].contains(reason) =>
@@ -872,12 +889,17 @@ impl Engine {
             Decision::Convert { text, target, reason } if *target == src && *reason == TYPO_REASON => {
                 let core = trim_non_letters(token);
                 let n = Dictionary::normalize(core);
-                if dict::get(src).rank(&n).is_none() {
+                let ctx = self.left_context(src);
+                if dict::get(src).rank(&n).is_none() && !core.chars().all(char::is_alphabetic) {
                     return d;
                 }
-                let ctx = self.left_context(src);
-                let w = score::word_llr(trim_non_letters(text), src, &ctx, core, src, &ctx);
-                if !sp.accept(score::typo_p(core.chars().count(), w, sp.error_prior)) {
+                let unknown = dict::get(src).rank(&n).is_none();
+                let (w, edits) = if unknown {
+                    (score::word_llr_raw(trim_non_letters(text), core, src, &ctx), 1)
+                } else {
+                    (score::word_llr(trim_non_letters(text), src, &ctx, core, src, &ctx), core.chars().count())
+                };
+                if !sp.accept(score::typo_p(edits, w, sp.error_prior)) {
                     return Decision::Keep(TYPO_SCORE_KEEP);
                 }
                 d
@@ -917,6 +939,35 @@ impl Engine {
             return false;
         }
         layout::detect_script(&conv) == Some(src.other()) && known_reading(&conv, src.other())
+    }
+
+    fn switch_back(&self, token: &str, src: Lang) -> Option<String> {
+        let dst = src.other();
+        let core: Vec<char> = trim_non_letters(token).chars().collect();
+        let conv = layout::convert(token, src);
+        let cc: Vec<char> = trim_non_letters(&conv).chars().collect();
+        if cc.is_empty() || !cc.iter().all(|c| c.is_alphabetic()) || !natural_case(&cc) {
+            return None;
+        }
+        let cs: String = cc.iter().collect();
+        if layout::detect_script(&cs) != Some(dst) {
+            return None;
+        }
+        let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+        if cc.len() == 1 {
+            let typed_word = core.len() == 1 && is_single_letter_word(src, lower(core[0]));
+            return (is_single_letter_word(dst, lower(cc[0])) && !typed_word).then_some(conv);
+        }
+        if !known_reading(&cs, dst) {
+            return None;
+        }
+        let signs = token.chars().filter(|c| !c.is_alphabetic()).map(|c| layout::convert(&c.to_string(), src)).any(|t| t.chars().all(char::is_alphabetic) && !t.is_empty());
+        if signs {
+            return Some(conv);
+        }
+        let ev = layout_model::evidence(token, src)?;
+        let w = self.word_evidence(token, src, &conv, dst);
+        self.options.score.accept(score::layout_p(&ev, w, self.layout_prior(src, 0).max(LAYOUT_RETRO_PRIOR))).then_some(conv)
     }
 
     fn after_auto_switch(&self, src: Lang) -> bool {
@@ -2396,6 +2447,16 @@ mod tests {
         assert_eq!(r.last().map(|x| x.insert.as_str()), Some("sonar "));
         let r = type_str(&mut e, "yt ");
         assert_eq!(r.last().map(|x| x.insert.as_str()), Some("не "));
+    }
+
+    #[test]
+    fn letters_and_signs_after_a_switch_inside_a_russian_sentence() {
+        for (typed, want) in [("b ", "и "), ("d ", "в "), ("to` ", "ещё ")] {
+            let mut e = typo_engine();
+            type_str(&mut e, "фестиваль ыщтфк ");
+            let r = type_str(&mut e, typed);
+            assert_eq!(r.last().map(|x| x.insert.as_str()), Some(want), "{typed}");
+        }
     }
 
     #[test]

@@ -105,6 +105,15 @@ pub fn word_llr(alt: &str, alt_lang: Lang, alt_ctx: &Context, typed: &str, typed
     llr
 }
 
+pub fn word_llr_raw(alt: &str, typed: &str, lang: Lang, ctx: &Context) -> f32 {
+    let n = Dictionary::normalize(typed);
+    let spelled = crate::layout_model::model(lang).map_or(UNKNOWN_P.ln(), |m| {
+        let chars: Vec<char> = n.chars().collect();
+        OOV_MASS.ln() + m.log2_prob(&chars) * std::f32::consts::LN_2
+    });
+    word_logp(alt, lang, ctx) - spelled.max(word_logp(typed, lang, ctx).min(UNKNOWN_P.ln()))
+}
+
 pub fn layout_p(ev: &Evidence, word_llr: f32, prior: f32) -> f32 {
     sigmoid(ev.logit + WORD_WEIGHT * word_llr + logit(prior))
 }

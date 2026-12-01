@@ -343,6 +343,8 @@ pub struct Config {
     pub copies_stale_dismissed_unix: Option<u64>,
     #[serde(default)]
     pub copies_stale_dismissed_hash: Option<String>,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl Default for Config {
@@ -387,6 +389,7 @@ impl Default for Config {
             vault_copies_synced_unix: None,
             copies_stale_dismissed_unix: None,
             copies_stale_dismissed_hash: None,
+            paused: false,
         }
     }
 }

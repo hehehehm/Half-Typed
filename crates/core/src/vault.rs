@@ -64,6 +64,8 @@ pub struct VaultData {
     pub logins: Vec<Login>,
     #[serde(default)]
     pub cards: Vec<Card>,
+    #[serde(default)]
+    pub totp_secret: String,
 }
 
 impl fmt::Debug for VaultData {
@@ -111,6 +113,12 @@ fn derive_key(password: &str, salt: &[u8], k: KdfParams) -> Result<Zeroizing<[u8
         .hash_password_into(password.as_bytes(), salt, key.as_mut())
         .map_err(|_| VaultError::Format("kdf"))?;
     Ok(key)
+}
+
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    let mut b = vec![0u8; n];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b
 }
 
 pub fn default_path() -> PathBuf {
@@ -190,7 +198,74 @@ impl Vault {
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
+
+    pub fn change_password(&mut self, password: &str) -> Result<(), VaultError> {
+        let mut salt = [0u8; SALT_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        self.key = derive_key(password, &salt, self.kdf)?;
+        self.salt = salt;
+        Ok(())
+    }
+
+    pub fn write_recovery(&self, secret: &[u8], pin: &str, path: &Path) -> Result<(), VaultError> {
+        let material = recovery_material(secret, pin);
+        let key = derive_key(&material, &self.salt, FAST_RECOVERY_KDF)?;
+        let mut nonce = [0u8; NONCE_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let mut header = Vec::new();
+        header.extend_from_slice(b"LKR1");
+        header.extend_from_slice(&FAST_RECOVERY_KDF.m_kib.to_le_bytes());
+        header.extend_from_slice(&FAST_RECOVERY_KDF.t.to_le_bytes());
+        header.extend_from_slice(&FAST_RECOVERY_KDF.p.to_le_bytes());
+        header.extend_from_slice(&self.salt);
+        header.extend_from_slice(&nonce);
+        let plain = Zeroizing::new(serde_json::to_vec(&self.data).map_err(|_| VaultError::Format("serialize"))?);
+        let cipher = XChaCha20Poly1305::new(key.as_ref().into());
+        let ct = cipher
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: &header })
+            .map_err(|_| VaultError::Format("encrypt"))?;
+        header.extend_from_slice(&ct);
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(path, header)?;
+        Ok(())
+    }
+
+    pub fn open_recovery(secret: &[u8], pin: &str, path: &Path) -> Result<Vault, VaultError> {
+        let bytes = std::fs::read(path)?;
+        if bytes.len() < HEADER_LEN + 16 || &bytes[..4] != b"LKR1" {
+            return Err(VaultError::Format("header"));
+        }
+        let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let kdf = KdfParams { m_kib: u(4), t: u(8), p: u(12) };
+        let mut salt = [0u8; SALT_LEN];
+        salt.copy_from_slice(&bytes[16..16 + SALT_LEN]);
+        let nonce = &bytes[16 + SALT_LEN..HEADER_LEN];
+        let material = recovery_material(secret, pin);
+        let key = derive_key(&material, &salt, kdf)?;
+        let cipher = XChaCha20Poly1305::new(key.as_ref().into());
+        let plain = Zeroizing::new(
+            cipher
+                .decrypt(XNonce::from_slice(nonce), Payload { msg: &bytes[HEADER_LEN..], aad: &bytes[..HEADER_LEN] })
+                .map_err(|_| VaultError::BadPasswordOrCorrupt)?,
+        );
+        let data: VaultData = serde_json::from_slice(&plain).map_err(|_| VaultError::Format("payload"))?;
+        Ok(Vault { key, salt, kdf, data })
+    }
 }
+
+fn recovery_material(secret: &[u8], pin: &str) -> String {
+    let mut s = String::new();
+    for b in secret {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s.push(':');
+    s.push_str(pin);
+    s
+}
+
+const FAST_RECOVERY_KDF: KdfParams = KdfParams { m_kib: 8 * 1024, t: 2, p: 1 };
 
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

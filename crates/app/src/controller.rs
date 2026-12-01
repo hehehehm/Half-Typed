@@ -237,6 +237,10 @@ impl Controller {
             self.engine.reset();
             return vec![];
         }
+        if self.config.paused && matches!(input, Input::Key { .. }) {
+            self.engine.reset();
+            return vec![];
+        }
         let rep = match input {
             Input::Key { key, modifiers } => self.engine.feed(key, modifiers),
             Input::Hotkey => match self.engine.manual_convert(self.layout.unwrap_or(Lang::En)) {

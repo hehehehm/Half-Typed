@@ -245,6 +245,29 @@ impl X11 {
         }
     }
 
+    fn title(&self) -> Option<String> {
+        let w = self.active_window()?;
+        unsafe {
+            let name = CString::new("_NET_WM_NAME").ok()?;
+            let prop = (self.xl.XInternAtom)(self.dpy, name.as_ptr(), xlib::False);
+            let mut actual_type = 0;
+            let mut fmt = 0;
+            let mut n = 0;
+            let mut after = 0;
+            let mut data: *mut c_uchar = ptr::null_mut();
+            let r = (self.xl.XGetWindowProperty)(
+                self.dpy, w, prop, 0, 1024, xlib::False, xlib::AnyPropertyType as c_ulong,
+                &mut actual_type, &mut fmt, &mut n, &mut after, &mut data,
+            );
+            if r != 0 || data.is_null() {
+                return None;
+            }
+            let v = (fmt == 8 && n > 0).then(|| String::from_utf8_lossy(std::slice::from_raw_parts(data, n as usize)).into_owned());
+            (self.xl.XFree)(data as *mut _);
+            v
+        }
+    }
+
     fn app_id(&self) -> Option<String> {
         let w = self.active_window()?;
         unsafe {
@@ -656,6 +679,13 @@ pub fn probe() -> (Option<String>, Option<Lang>) {
         Ok(mut x) => (x.app_id(), x.current_lang()),
         Err(_) => (None, None),
     }
+}
+
+pub fn window_title() -> Option<String> {
+    if check_session().is_err() {
+        return None;
+    }
+    X11::open().ok()?.title()
 }
 
 pub fn type_text(text: &str) -> Result<(), String> {

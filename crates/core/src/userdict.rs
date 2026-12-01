@@ -77,6 +77,15 @@ impl UserWords {
         set.iter().any(|w| w.starts_with(&p))
     }
 
+    pub fn words(&self, lang: Lang) -> impl Iterator<Item = &str> {
+        match lang {
+            Lang::En => &self.en,
+            Lang::Ru => &self.ru,
+        }
+        .iter()
+        .map(String::as_str)
+    }
+
     pub fn len(&self) -> usize {
         self.en.len() + self.ru.len()
     }

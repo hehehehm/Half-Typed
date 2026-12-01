@@ -306,6 +306,8 @@ fn entries_from_xml(xml: &str) -> Preview {
             password: pass,
             notes: n,
             app_match: String::new(),
+            domain: layout_keeper_core::vault::clean_domain(&url),
+            title_match: String::new(),
         });
     }
     p

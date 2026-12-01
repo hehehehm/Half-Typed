@@ -2,21 +2,23 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{probe, type_text};
+pub use linux::{probe, type_text, window_title};
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 pub mod win_admin;
 #[cfg(target_os = "windows")]
-pub use windows::{acquire_gui_mutex, ensure_daemon_running, probe, raise_settings_window, run, stop_daemon, type_text};
+mod win_secure;
+#[cfg(target_os = "windows")]
+pub use windows::{acquire_gui_mutex, ensure_daemon_running, probe, raise_settings_window, run, stop_daemon, type_text, window_title};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{
     accessibility_trusted, app_display_name, app_icon_rgba, ensure_login_item,
-    install_dock_reopen_handler, open_accessibility_settings, probe, set_dock_icon, type_text,
+    install_dock_reopen_handler, open_accessibility_settings, probe, set_dock_icon, type_text, window_title,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -60,9 +62,69 @@ mod unsupported {
     pub fn type_text(_t: &str) -> Result<(), String> {
         Err("unsupported OS".into())
     }
+    pub fn window_title() -> Option<String> {
+        None
+    }
 }
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-pub use unsupported::{probe, run, type_text};
+pub use unsupported::{probe, run, type_text, window_title};
+
+const BROWSERS: &[&str] = &[
+    "chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "browser", "safari", "chromium", "chromium-browser", "google-chrome", "arc", "thorium",
+    "librewolf", "waterfox", "floorp", "zen", "yandex-browser", "microsoft-edge", "brave-browser", "com.apple.safari", "com.google.chrome",
+    "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.browser", "ru.yandex.desktop.yandex-browser", "com.brave.browser",
+    "com.operasoftware.opera", "com.vivaldi.vivaldi",
+];
+
+const ZONES: &[&str] = &[
+    "com", "net", "org", "ru", "su", "io", "dev", "app", "ai", "co", "me", "info", "biz", "us", "uk", "de", "fr", "eu", "by", "kz", "ua", "gov", "edu", "tv", "xyz",
+    "online", "site", "tech", "cloud", "pro", "store", "shop", "today", "news", "blog", "page", "team", "work", "tools", "email", "live", "space", "website", "inc",
+    "ca", "au", "nl", "it", "es", "pl", "cz", "ch", "at", "se", "no", "fi", "dk", "jp", "cn", "in", "br", "il", "tr", "ge", "am", "uz", "lt", "lv", "ee",
+];
+
+fn domain_like(token: &str) -> Option<String> {
+    let t = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '/' && c != ':');
+    let d = layout_keeper_core::vault::clean_domain(t);
+    let labels: Vec<&str> = d.split('.').collect();
+    if labels.len() < 2 || d.len() > 253 {
+        return None;
+    }
+    let ok = labels.iter().all(|l| {
+        !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    });
+    let zone = labels.last().copied().unwrap_or("");
+    (ok && ZONES.contains(&zone) && labels[labels.len() - 2].chars().any(|c| c.is_ascii_alphabetic())).then_some(d)
+}
+
+pub fn domain_from_title(app: Option<&str>, title: Option<&str>) -> Option<String> {
+    let app = app?.to_lowercase();
+    let name = app.rsplit(['/', '\\']).next().unwrap_or(&app).to_string();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    if !BROWSERS.contains(&stem) {
+        return None;
+    }
+    let mut found: Vec<String> = Vec::new();
+    for tok in title?.split(|c: char| c.is_whitespace() || matches!(c, '|' | '·' | '—' | '–' | '(' | ')' | '[' | ']' | '«' | '»' | '"' | ',')) {
+        if let Some(d) = domain_like(tok) {
+            if !found.contains(&d) {
+                found.push(d);
+            }
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+#[derive(Default, Clone)]
+pub struct Place {
+    pub title: Option<String>,
+    pub domain: Option<String>,
+}
+
+pub fn place_for(app: Option<&str>) -> Place {
+    let title = window_title();
+    let domain = domain_from_title(app, title.as_deref());
+    Place { title, domain }
+}
 
 fn vault_request_path() -> std::path::PathBuf {
     layout_keeper_core::Config::default_path().with_file_name("open-vault")

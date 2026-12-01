@@ -63,6 +63,102 @@ extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
 
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementCopyAttributeValue(e: CFTypeRef, attr: CFStringRef, out: *mut CFTypeRef) -> i32;
+    fn AXUIElementSetMessagingTimeout(e: CFTypeRef, seconds: f32) -> i32;
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn IsSecureEventInputEnabled() -> u8;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringCreateWithCString(alloc: CFTypeRef, s: *const c_char, enc: u32) -> CFStringRef;
+}
+
+unsafe fn ax_string(el: CFTypeRef, name: &[u8]) -> Option<String> {
+    let attr = CFStringCreateWithCString(std::ptr::null(), name.as_ptr() as *const c_char, kCFStringEncodingUTF8);
+    if attr.is_null() {
+        return None;
+    }
+    let mut v: CFTypeRef = std::ptr::null();
+    let ok = AXUIElementCopyAttributeValue(el, attr, &mut v) == 0 && !v.is_null();
+    CFRelease(attr);
+    if !ok {
+        return None;
+    }
+    let out = cfstring_to_string(v as CFStringRef);
+    CFRelease(v);
+    out
+}
+
+unsafe fn ax_child(el: CFTypeRef, name: &[u8]) -> CFTypeRef {
+    let attr = CFStringCreateWithCString(std::ptr::null(), name.as_ptr() as *const c_char, kCFStringEncodingUTF8);
+    if attr.is_null() {
+        return std::ptr::null();
+    }
+    let mut v: CFTypeRef = std::ptr::null();
+    if AXUIElementCopyAttributeValue(el, attr, &mut v) != 0 {
+        v = std::ptr::null();
+    }
+    CFRelease(attr);
+    v
+}
+
+pub fn window_title() -> Option<String> {
+    unsafe {
+        let sys = AXUIElementCreateSystemWide();
+        if sys.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(sys, 0.2);
+        let app = ax_child(sys, b"AXFocusedApplication\0");
+        CFRelease(sys);
+        if app.is_null() {
+            return None;
+        }
+        let win = ax_child(app, b"AXFocusedWindow\0");
+        CFRelease(app);
+        if win.is_null() {
+            return None;
+        }
+        let t = ax_string(win, b"AXTitle\0");
+        CFRelease(win);
+        t.filter(|s| !s.is_empty())
+    }
+}
+
+fn secure_field() -> bool {
+    unsafe {
+        if IsSecureEventInputEnabled() != 0 {
+            return true;
+        }
+        let sys = AXUIElementCreateSystemWide();
+        if sys.is_null() {
+            return false;
+        }
+        AXUIElementSetMessagingTimeout(sys, 0.05);
+        let attr = CFStringCreateWithCString(std::ptr::null(), b"AXFocusedUIElement\0".as_ptr() as *const c_char, kCFStringEncodingUTF8);
+        let mut focused: CFTypeRef = std::ptr::null();
+        let mut secure = false;
+        if !attr.is_null() && AXUIElementCopyAttributeValue(sys, attr, &mut focused) == 0 && !focused.is_null() {
+            secure = [&b"AXSubrole\0"[..], &b"AXRole\0"[..]]
+                .iter()
+                .any(|a| ax_string(focused, a).as_deref() == Some("AXSecureTextField"));
+            CFRelease(focused);
+        }
+        if !attr.is_null() {
+            CFRelease(attr);
+        }
+        CFRelease(sys);
+        secure
+    }
+}
+
 #[link(name = "objc")]
 extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
@@ -627,6 +723,10 @@ fn handle_key(st: &mut State, kc: u16, flags: u64) -> bool {
             st.pending.extend(st.ctl.on_input(Input::Pause));
             return true;
         }
+    }
+    if secure_field() {
+        st.pending.extend(st.ctl.on_input(Input::Key { key: Key::Reset, modifiers: false }));
+        return false;
     }
     let input = match kc {
         KC_DELETE => Input::Key { key: Key::Backspace, modifiers: mods },

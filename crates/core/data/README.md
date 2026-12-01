@@ -148,3 +148,12 @@ weighted by `count^0.3`. Calibration: sentences with id % 50 == 25 (token sample
 types (count 2–50), each language typed in its own and in the other layout.
 Rebuild: `tools/layout_model/build.sh <dir with the Tatoeba and Wikipedia files> <work dir>`.
 Check: `cargo run --release -p layout_keeper_core --example layout_p -- ghbdtn рф kbps`.
+
+## Morphology: roots and affixes (since 0.5.0)
+
+`hunspell/` holds the dictionaries the engine uses as roots plus affix rules (prefixes, suffixes, endings), read at start-up by `src/morph.rs`. Typo fixes are taken only from word forms these rules produce.
+
+| File | Source | License |
+|---|---|---|
+| `hunspell/ru_RU.dic`, `hunspell/ru_RU.aff` | [LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) `ru_RU`, © 1997-2008 Alexander I. Lebedev, unmodified | BSD-3-Clause-style, full text in `hunspell/README_ru_RU.txt` |
+| `hunspell/en_US.dic`, `hunspell/en_US.aff` | LibreOffice dictionaries `en`, derived from [SCOWL](http://wordlist.aspell.net) by Kevin Atkinson, unmodified | SCOWL license (MIT-like), full text in `hunspell/README_en_US.txt` |

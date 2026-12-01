@@ -1,5 +1,6 @@
 use crate::layout::{self, Lang};
 use crate::lexicon::{self, Lexicon};
+use crate::morph;
 use crate::userdict::UserWords;
 use std::collections::HashSet;
 
@@ -175,35 +176,6 @@ fn with_case(word: &str, pattern: &str) -> String {
     word.to_string()
 }
 
-fn edits(a: &[char], b: &[char], cap: usize) -> usize {
-    let (n, m) = (a.len(), b.len());
-    if n.abs_diff(m) > cap {
-        return cap + 1;
-    }
-    let mut prev2 = vec![0usize; m + 1];
-    let mut prev: Vec<usize> = (0..=m).collect();
-    let mut cur = vec![0usize; m + 1];
-    for i in 1..=n {
-        cur[0] = i;
-        let mut best = cur[0];
-        for j in 1..=m {
-            let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
-            let mut v = sub.min(prev[j] + 1).min(cur[j - 1] + 1);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                v = v.min(prev2[j - 2] + 1);
-            }
-            cur[j] = v;
-            best = best.min(v);
-        }
-        if best > cap {
-            return cap + 1;
-        }
-        std::mem::swap(&mut prev2, &mut prev);
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[m]
-}
-
 fn hyphen_known(lex: &Lexicon, w: &str) -> bool {
     lex.is_hyphen_word(w) || w.split('-').all(|p| !p.is_empty() && lex.is_word(p))
 }
@@ -223,54 +195,25 @@ fn alive(lex: &Lexicon, users: &UserWords, w: &str) -> bool {
     found || users.has_prefix(w, lex.lang)
 }
 
-fn correct_prefix(lex: &Lexicon, w: &[char], hyphen: bool) -> usize {
-    let mut p = 0;
-    while p < w.len() {
-        let head: String = w[..=p].iter().collect();
-        let ok = if hyphen { lex.has_hyphen_prefix(&head) } else { lex.has_prefix(&head) };
-        if !ok {
-            break;
-        }
-        p += 1;
-    }
-    p
-}
-
-fn fix_typo(lex: &Lexicon, w: &str) -> Option<String> {
-    let hyphen = w.contains('-');
-    let typed: Vec<char> = w.chars().collect();
-    let n = typed.len();
-    let p = correct_prefix(lex, &typed, hyphen);
-    if p == 0 {
-        return None;
-    }
+fn fix_typo(lex: &Lexicon, users: &UserWords, w: &str) -> Option<(u32, String)> {
+    let n = w.chars().filter(|c| c.is_alphabetic()).count();
     let cap = if n <= 5 { 1 } else { 2 };
-    let base: String = typed[..p].iter().collect();
-    let tail = &typed[p..];
-    let mut best: Option<(usize, u32, String)> = None;
-    let mut consider = |cand: &str| {
-        if cand == w {
-            return;
+    let limit = (cap + 1) * morph::UNIT;
+    let hyphen = w.contains('-');
+    let mut best = if hyphen { lex.nearest_hyphen(w, cap) } else { lex.nearest(w, cap) };
+    if let Some(k) = morph::key(w) {
+        for u in users.words(lex.lang) {
+            if u == w {
+                continue;
+            }
+            let Some(uk) = morph::key(u) else { continue };
+            let d = morph::dist(&k, &uk, limit);
+            if d < limit && best.as_ref().map_or(true, |b| d <= b.0) {
+                best = Some((d, u.to_string()));
+            }
         }
-        let cc: Vec<char> = cand.chars().collect();
-        if cc.len().abs_diff(n) > cap {
-            return;
-        }
-        let d = edits(tail, &cc[p..], cap);
-        if d > cap {
-            return;
-        }
-        let key = (d, lex.order(cand));
-        if best.as_ref().map_or(true, |b| key < (b.0, b.1)) {
-            best = Some((key.0, key.1, cand.to_string()));
-        }
-    };
-    if hyphen {
-        lex.each_hyphen_with_prefix(&base, |c| consider(c));
-    } else {
-        lex.each_with_prefix(&base, n.saturating_sub(cap), n + cap, |c| consider(c));
     }
-    best.map(|b| b.2)
+    best
 }
 
 pub fn never_key(token: &str) -> String {
@@ -601,13 +544,21 @@ impl Engine {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
             if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) {
-                let lang = switched.unwrap_or_else(|| {
-                    let pm = correct_prefix(lm, &rm.chars().collect::<Vec<_>>(), hyphen);
-                    let pb = correct_prefix(lb, &rb.chars().collect::<Vec<_>>(), hyphen);
-                    if pb > pm { back } else { main }
-                });
-                let (w, cased) = if lang == main { (&rm, &rm_cased) } else { (&rb, &rb_cased) };
-                if let Some(fixed) = fix_typo(lexicon::get(lang), w) {
+                let langs: Vec<Lang> = match switched {
+                    Some(l) => vec![l],
+                    None => vec![main, back],
+                };
+                let mut found: Option<(u32, String, Lang)> = None;
+                for l in langs {
+                    let w = if l == main { &rm } else { &rb };
+                    if let Some((d, f)) = fix_typo(lexicon::get(l), &o.user_words, w) {
+                        if found.as_ref().map_or(true, |b| d < b.0) {
+                            found = Some((d, f, l));
+                        }
+                    }
+                }
+                if let Some((_, fixed, lang)) = found {
+                    let cased = if lang == main { &rm_cased } else { &rb_cased };
                     return pick(&with_case(&fixed, cased), lang, TYPO_FIX);
                 }
             }

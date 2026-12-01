@@ -3,6 +3,7 @@ pub mod engine;
 pub mod ffi;
 pub mod layout;
 pub mod lexicon;
+pub mod morph;
 pub mod userdict;
 pub mod vault;
 

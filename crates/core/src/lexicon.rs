@@ -1,6 +1,7 @@
 use crate::layout::Lang;
+use crate::morph::{self, Morph};
 use fst::{IntoStreamer, Streamer};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 static EN_WORDS: &str = include_str!("../data/en.txt");
@@ -21,7 +22,7 @@ pub const SHORT_MAX: usize = 3;
 
 pub struct Lexicon {
     pub lang: Lang,
-    order: HashMap<String, u32>,
+    morph: &'static Morph,
     words: Vec<String>,
     known: Vec<String>,
     short: HashSet<String>,
@@ -44,10 +45,6 @@ fn fst_key(w: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn fst_word(k: &[u8]) -> String {
-    k.iter().map(|&b| if b >= 0xE0 { char::from_u32(b as u32 - 0xE0 + 'а' as u32).unwrap_or('?') } else { b as char }).collect()
-}
-
 fn lines(src: &str) -> impl Iterator<Item = String> + '_ {
     src.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(normalize)
 }
@@ -63,11 +60,6 @@ fn range_has<'a>(v: &'a [String], p: &str) -> bool {
     v.get(i).is_some_and(|w| w.starts_with(p))
 }
 
-fn range_of<'a>(v: &'a [String], p: &'a str) -> impl Iterator<Item = &'a String> + 'a {
-    let i = v.partition_point(|w| w.as_str() < p);
-    v[i..].iter().take_while(move |w| w.starts_with(p))
-}
-
 fn set_has(s: &fst::Set<&'static [u8]>, w: &str) -> bool {
     fst_key(w).is_some_and(|k| s.contains(k))
 }
@@ -80,20 +72,12 @@ fn set_has_prefix(s: &fst::Set<&'static [u8]>, p: &str) -> bool {
 
 impl Lexicon {
     fn build(lang: Lang, main: &[&str], known: &[&str], hyphen: &str, forms: &'static [u8], names: Option<&'static [u8]>) -> Self {
-        let mut order = HashMap::new();
-        let mut words = Vec::new();
-        for src in main {
-            for w in lines(src) {
-                let n = order.len() as u32;
-                order.entry(w.clone()).or_insert(n);
-                words.push(w);
-            }
-        }
+        let words: Vec<String> = main.iter().flat_map(|s| lines(s)).collect();
         let short = words.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
         let known = sorted(known.iter().flat_map(|s| lines(s)).collect());
         Lexicon {
             lang,
-            order,
+            morph: morph::get(lang),
             words: sorted(words),
             known,
             short,
@@ -108,14 +92,16 @@ impl Lexicon {
     }
 
     pub fn is_word(&self, w: &str) -> bool {
-        self.words.binary_search_by(|x| x.as_str().cmp(w)).is_ok()
+        self.morph.contains(w)
+            || self.words.binary_search_by(|x| x.as_str().cmp(w)).is_ok()
             || self.known.binary_search_by(|x| x.as_str().cmp(w)).is_ok()
             || set_has(&self.forms, w)
             || self.names.as_ref().is_some_and(|n| set_has(n, w))
     }
 
     pub fn has_prefix(&self, p: &str) -> bool {
-        range_has(&self.words, p)
+        self.morph.has_prefix(p)
+            || range_has(&self.words, p)
             || range_has(&self.known, p)
             || set_has_prefix(&self.forms, p)
             || self.names.as_ref().is_some_and(|n| set_has_prefix(n, p))
@@ -129,34 +115,37 @@ impl Lexicon {
         range_has(&self.hyphen, p)
     }
 
-    pub fn order(&self, w: &str) -> u32 {
-        self.order.get(w).copied().unwrap_or(u32::MAX)
+    pub fn nearest(&self, w: &str, cap: u32) -> Option<(u32, String)> {
+        self.morph.nearest(w, cap)
     }
 
-    pub fn each_with_prefix(&self, p: &str, min: usize, max: usize, mut f: impl FnMut(&str)) {
-        for w in range_of(&self.words, p) {
-            let n = w.chars().count();
-            if n >= min && n <= max {
-                f(w);
+    pub fn nearest_hyphen(&self, w: &str, cap: u32) -> Option<(u32, String)> {
+        let k = hyphen_key(w)?;
+        let limit = (cap + 1) * morph::UNIT;
+        let mut best: Option<(u32, String)> = None;
+        for h in &self.hyphen {
+            if h == w {
+                continue;
+            }
+            let Some(hk) = hyphen_key(h) else { continue };
+            let d = morph::dist(&k, &hk, limit);
+            if d < limit && best.as_ref().map_or(true, |b| (d, h) < (b.0, &b.1)) {
+                best = Some((d, h.clone()));
             }
         }
-        let Some(k) = fst_key(p) else { return };
-        let mut st = self.forms.range().ge(&k).into_stream();
-        while let Some(x) = st.next() {
-            if !x.starts_with(&k) {
-                break;
-            }
-            if x.len() >= min && x.len() <= max {
-                f(&fst_word(x));
-            }
-        }
+        best
     }
+}
 
-    pub fn each_hyphen_with_prefix(&self, p: &str, mut f: impl FnMut(&str)) {
-        for w in range_of(&self.hyphen, p) {
-            f(w);
+fn hyphen_key(w: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for (i, part) in w.split('-').enumerate() {
+        if i > 0 {
+            out.push(b'-');
         }
+        out.extend(morph::key(part)?);
     }
+    Some(out)
 }
 
 pub fn get(lang: Lang) -> &'static Lexicon {
@@ -166,4 +155,11 @@ pub fn get(lang: Lang) -> &'static Lexicon {
         Lang::En => EN.get_or_init(|| Lexicon::build(Lang::En, &[EN_EXTRA, EN_WORDS], &[EN_TECH, EN_BRANDS], EN_HYPHEN, EN_FORMS, None)),
         Lang::Ru => RU.get_or_init(|| Lexicon::build(Lang::Ru, &[RU_EXTRA, RU_WORDS], &[RU_CLIPPED, RU_BRANDS], RU_HYPHEN, RU_FORMS, Some(RU_NAMES))),
     }
+}
+
+pub fn warm() {
+    std::thread::spawn(|| {
+        get(Lang::Ru);
+        get(Lang::En);
+    });
 }

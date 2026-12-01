@@ -26,6 +26,10 @@ pub struct Login {
     pub notes: String,
     #[serde(default)]
     pub app_match: String,
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub title_match: String,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -51,10 +55,41 @@ impl Card {
     }
 }
 
+pub fn clean_domain(s: &str) -> String {
+    let t = s.trim().to_lowercase();
+    let t = t.split("://").last().unwrap_or("");
+    let t = t.split(['/', '?', '#', ':']).next().unwrap_or("");
+    t.strip_prefix("www.").unwrap_or(t).trim_matches('.').to_string()
+}
+
 impl Login {
     pub fn matches_app(&self, app_id: &str) -> bool {
         let m = self.app_match.trim().to_lowercase();
         !m.is_empty() && app_id.to_lowercase().contains(&m)
+    }
+
+    pub fn matches_domain(&self, domain: &str) -> bool {
+        let mine = clean_domain(&self.domain);
+        let theirs = clean_domain(domain);
+        !mine.is_empty() && !theirs.is_empty() && (theirs == mine || theirs.ends_with(&format!(".{mine}")))
+    }
+
+    pub fn matches_title(&self, title: &str) -> bool {
+        let m = self.title_match.trim().to_lowercase();
+        !m.is_empty() && title.to_lowercase().contains(&m)
+    }
+
+    pub fn rank(&self, app: Option<&str>, title: Option<&str>, domain: Option<&str>) -> u8 {
+        let app_ok = app.is_some_and(|a| self.matches_app(a));
+        let site = domain.is_some_and(|d| self.matches_domain(d)) || title.is_some_and(|t| self.matches_title(t));
+        if site && (app_ok || self.app_match.trim().is_empty()) {
+            return 2;
+        }
+        let other_site = !clean_domain(&self.domain).is_empty() && domain.is_some_and(|d| !clean_domain(d).is_empty());
+        if app_ok && !other_site {
+            return 1;
+        }
+        0
     }
 }
 

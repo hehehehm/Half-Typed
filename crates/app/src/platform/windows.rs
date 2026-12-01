@@ -25,9 +25,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RETURN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EnumWindows, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    CallNextHookEx, DispatchMessageW, EnumWindows, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, WINEVENT_OUTOFCONTEXT, FindWindowW, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetGUIThreadInfo, GetMessageW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
+    GetGUIThreadInfo, GetMessageW, GetWindowTextW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
     IsIconic, IsWindowVisible, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindowAsync,
@@ -519,6 +519,12 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
         st.word_lang = None;
         return true;
     }
+    super::win_secure::poke();
+    if super::win_secure::active() {
+        st.word_lang = None;
+        enqueue(st, Input::Key { key: Key::Reset, modifiers: false });
+        return false;
+    }
     let mods = shortcut_mods();
     let input = match vk {
         0x08 => Some(Input::Key { key: Key::Backspace, modifiers: mods }),
@@ -671,6 +677,9 @@ fn tick() {
         }
         cmds
     });
+    if super::win_secure::active() {
+        return;
+    }
     for c in cmds {
         if let Command::SwitchLayout(l) = c {
             switch_layout_for(hwnd, l);
@@ -683,6 +692,10 @@ unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _
     if !busy {
         tick();
     }
+}
+
+unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {
+    super::win_secure::poke();
 }
 
 fn daemon_mutex_name() -> Vec<u16> {
@@ -954,6 +967,8 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         SetTimer(ptr::null_mut(), 0, 40, None);
         let ev_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, ptr::null_mut(), Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
         let ev_min = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, ptr::null_mut(), Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let ev_focus = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, ptr::null_mut(), Some(focus_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
+        super::win_secure::start();
         log::info!("running on Windows (WH_KEYBOARD_LL)");
         let tray = crate::tray::start_daemon_tray(tray_logo(), on_tray_cmd);
         let mut msg: MSG = std::mem::zeroed();
@@ -987,7 +1002,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 }
             }
         }
-        for h in [ev_fg, ev_min] {
+        for h in [ev_fg, ev_min, ev_focus] {
             if !h.is_null() {
                 UnhookWinEvent(h);
             }
@@ -1003,6 +1018,16 @@ pub fn run(ctl: Controller) -> Result<(), String> {
 
 pub fn probe() -> (Option<String>, Option<Lang>) {
     foreground()
+}
+
+pub fn window_title() -> Option<String> {
+    let hwnd = target_window();
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
 }
 
 pub fn type_text(text: &str) -> Result<(), String> {

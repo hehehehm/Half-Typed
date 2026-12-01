@@ -40,6 +40,7 @@ const EXPECT_WINDOW: Duration = Duration::from_secs(5);
 
 impl Controller {
     pub fn new(config: Config, path: Option<PathBuf>) -> Self {
+        layout_keeper_core::lexicon::warm();
         let engine = Engine::new(config.engine_options());
         let config_mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
         Controller {

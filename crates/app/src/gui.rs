@@ -1,5 +1,5 @@
 
-use crate::brand::{APP_NAME, WINDOW_TITLE};
+use crate::brand::{APP_NAME, PANEL_TITLE, POPUP_TITLE, WINDOW_TITLE};
 use crate::platform;
 use eframe::egui;
 use layout_keeper_core::{Config, Hotkey, HotkeyCode, Lang, LogoStyle, TypoLevel};
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant, SystemTime};
 struct Focus {
     app: Option<String>,
     layout: Option<Lang>,
+    title: Option<String>,
+    domain: Option<String>,
 }
 
 pub(crate) fn is_self(app: &str) -> bool {
@@ -1728,17 +1730,19 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
     if start_hidden {
         return platform::ensure_daemon_running();
     }
+    let main_window = !panel_only && !vault_popup;
+    let _ = main_window;
     #[cfg(windows)]
     let _gui_mutex = {
         let mut guard = None;
-        for attempt in 0..20 {
+        for _ in 0..if main_window { 20 } else { 0 } {
             match platform::acquire_gui_mutex() {
                 Ok(Some(g)) => {
                     guard = Some(g);
                     break;
                 }
                 Ok(None) => {
-                    if platform::raise_settings_window() || attempt == 19 {
+                    if platform::raise_settings_window() {
                         if open_vault {
                             platform::request_open_vault();
                         } else {
@@ -1758,12 +1762,13 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         guard
     };
     #[cfg(windows)]
-    {
+    if main_window {
         let _ = platform::take_show_gui_request();
         let _ = platform::take_open_vault_request();
     }
     #[cfg(target_os = "macos")]
-    let _gui_lock = match platform::acquire_gui_lock() {
+    let _gui_lock = match if main_window { platform::acquire_gui_lock() } else { Ok(None) } {
+        Ok(None) if !main_window => None,
         Ok(None) => {
             if open_vault {
                 platform::request_open_vault();
@@ -1801,15 +1806,21 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
             let mut last_mtime = mtime(&watch);
             loop {
                 let (app, layout) = platform::probe();
+                let place = match app.as_deref() {
+                    Some(a) if !is_self(a) => platform::place_for(Some(a)),
+                    _ => platform::Place::default(),
+                };
                 let mut changed = false;
                 if let Ok(mut f) = focus.lock() {
                     match app {
                         Some(a) if !is_self(&a) => {
-                            if f.app.as_deref() != Some(a.as_str()) || f.layout != layout {
+                            if f.app.as_deref() != Some(a.as_str()) || f.layout != layout || f.domain != place.domain || f.title != place.title {
                                 changed = true;
                             }
                             f.app = Some(a);
                             f.layout = layout;
+                            f.title = place.title;
+                            f.domain = place.domain;
                         }
                         _ => {}
                     }
@@ -1880,7 +1891,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         }
         if panel_only {
             vp = egui::ViewportBuilder::default()
-                .with_title(WINDOW_TITLE)
+                .with_title(PANEL_TITLE)
                 .with_inner_size(v5::TRAY_SIZE)
                 .with_decorations(false)
                 .with_always_on_top()
@@ -1888,7 +1899,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         }
         if vault_popup {
             vp = egui::ViewportBuilder::default()
-                .with_title(WINDOW_TITLE)
+                .with_title(POPUP_TITLE)
                 .with_inner_size([360.0, 480.0])
                 .with_decorations(false)
                 .with_always_on_top()

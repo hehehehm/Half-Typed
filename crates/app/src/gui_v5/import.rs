@@ -244,6 +244,7 @@ fn parse_csv(data: &str, fmt: Format) -> Preview {
         l.username = get(user_i);
         l.password = get(pass_i);
         l.notes = get(notes_i);
+        l.domain = layout_keeper_core::vault::clean_domain(&get(url_i));
         let totp = get(totp_i);
         if !totp.is_empty() {
             append_totp(&mut l.notes, &totp);

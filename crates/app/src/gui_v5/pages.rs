@@ -503,6 +503,9 @@ impl App {
                         if let Some(a) = &app {
                             l.app_match = a.clone();
                         }
+                        if let Some(d) = &focus.domain {
+                            l.domain = d.clone();
+                        }
                         self.vault.edit = Edit::Login(None, l);
                     }
                 });
@@ -511,8 +514,9 @@ impl App {
             let mut action: Option<(usize, &'static str)> = None;
             if let Some(v) = self.vault.unlocked_vault() {
                 let mut order: Vec<usize> = (0..v.data.logins.len()).collect();
-                let is_match = |i: usize| app.as_deref().is_some_and(|a| v.data.logins[i].matches_app(a));
-                order.sort_by_key(|&i| !is_match(i));
+                let rank = |i: usize| v.data.logins[i].rank(app.as_deref(), focus.title.as_deref(), focus.domain.as_deref());
+                let is_match = |i: usize| rank(i) > 0;
+                order.sort_by_key(|&i| std::cmp::Reverse(rank(i)));
                 for (k, &i) in order.iter().enumerate() {
                     if k > 0 {
                         ui.separator();
@@ -675,6 +679,11 @@ impl App {
                     theme::field(ui, pal, &mut l.password, "", true);
                     ui.label(egui::RichText::new("Приложение").size(12.0).color(pal.mutd));
                     theme::field(ui, pal, &mut l.app_match, "фрагмент пути", false);
+                    ui.label(egui::RichText::new("Адрес сайта").size(12.0).color(pal.mutd));
+                    theme::field(ui, pal, &mut l.domain, "например, mail.example.com", false);
+                    ui.label(egui::RichText::new("Заголовок окна").size(12.0).color(pal.mutd));
+                    theme::field(ui, pal, &mut l.title_match, "фрагмент заголовка, необязательно", false);
+                    ui.label(egui::RichText::new("Заголовок окна может содержать темы писем и имена файлов. Он хранится только в сейфе и только если вы его вписали.").size(11.0).color(pal.mutd));
                     ui.label(egui::RichText::new("Заметки").size(12.0).color(pal.mutd));
                     ui.add(egui::TextEdit::multiline(&mut l.notes).desired_rows(2).desired_width(f32::INFINITY));
                 }
@@ -777,29 +786,28 @@ impl App {
             let ctx = ui.ctx().clone();
             let mut pick: Option<(String, String)> = None;
             if let Some(v) = self.vault.unlocked_vault() {
-                let mut shown_app = false;
-                for l in &v.data.logins {
-                    let blob = format!("{} {} {}", l.label, l.username, l.notes).to_lowercase();
+                let mut order: Vec<(u8, usize)> = Vec::new();
+                for (i, l) in v.data.logins.iter().enumerate() {
+                    let blob = format!("{} {} {} {}", l.label, l.username, l.notes, l.domain).to_lowercase();
                     if !q.is_empty() && !blob.contains(&q) {
                         continue;
                     }
-                    let for_app = app.as_deref().is_some_and(|a| l.matches_app(a));
-                    if for_app && !shown_app {
-                        ui.label(egui::RichText::new("Для этой программы").size(12.0).color(pal.mutd));
-                        shown_app = true;
-                    }
+                    order.push((l.rank(app.as_deref(), focus.title.as_deref(), focus.domain.as_deref()), i));
                 }
-                let mut first_other = true;
-                for l in &v.data.logins {
-                    let blob = format!("{} {} {}", l.label, l.username, l.notes).to_lowercase();
-                    if !q.is_empty() && !blob.contains(&q) {
-                        continue;
+                order.sort_by_key(|&(r, i)| (std::cmp::Reverse(r), i));
+                let mut group: Option<u8> = None;
+                for (r, i) in order {
+                    let l = &v.data.logins[i];
+                    if group != Some(r) {
+                        let head = match r {
+                            2 => "Для этого сайта",
+                            1 => "Для этой программы",
+                            _ => "Остальные",
+                        };
+                        ui.label(egui::RichText::new(head).size(12.0).color(pal.mutd));
+                        group = Some(r);
                     }
-                    let for_app = app.as_deref().is_some_and(|a| l.matches_app(a));
-                    if !for_app && first_other {
-                        ui.label(egui::RichText::new("Остальные").size(12.0).color(pal.mutd));
-                        first_other = false;
-                    }
+                    let for_app = r > 0;
                     let r = ui.allocate_response(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
                     if for_app {
                         ui.painter().rect_filled(r.rect, 6.0, pal.acc_soft);

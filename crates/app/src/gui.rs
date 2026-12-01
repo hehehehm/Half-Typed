@@ -97,6 +97,7 @@ struct App {
     suggest_lock: Option<String>,
     v5: v5::Ui5,
     panel_only: bool,
+    vault_popup: bool,
 }
 
 type AdminJobResult = Arc<Mutex<Option<Result<(), String>>>>;
@@ -107,6 +108,7 @@ enum HotkeySlot {
     Convert,
     Summon,
     Undo,
+    Pause,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -722,6 +724,7 @@ impl App {
             HotkeySlot::Convert => self.cfg.hotkey,
             HotkeySlot::Summon => self.cfg.summon_hotkey,
             HotkeySlot::Undo => self.cfg.undo_key,
+            HotkeySlot::Pause => self.cfg.pause_hotkey.unwrap_or(Hotkey::Pause),
         };
         let t = st::cur(ui);
         let capturing = self.capturing_hotkey == Some(slot);
@@ -784,6 +787,7 @@ impl App {
                     self.cfg.undo_key = h;
                     self.cfg.undo_hotkey = h;
                 }
+                HotkeySlot::Pause => self.cfg.pause_hotkey = Some(h),
             }
             self.save();
         }
@@ -1407,6 +1411,7 @@ impl App {
                         self.cfg.undo_key = hk;
                         self.cfg.undo_hotkey = hk;
                     }
+                    HotkeySlot::Pause => self.cfg.pause_hotkey = Some(hk),
                 }
                 self.capturing_hotkey = None;
                 self.save();
@@ -1707,14 +1712,18 @@ impl eframe::App for App {
 }
 
 pub fn run_tray_panel() -> Result<(), String> {
-    run_inner(false, false, true)
+    run_inner(false, false, true, false)
+}
+
+pub fn run_vault_popup() -> Result<(), String> {
+    run_inner(false, false, false, true)
 }
 
 pub fn run(open_vault: bool, start_hidden: bool) -> Result<(), String> {
-    run_inner(open_vault, start_hidden, false)
+    run_inner(open_vault, start_hidden, false, false)
 }
 
-fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool) -> Result<(), String> {
+fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup: bool) -> Result<(), String> {
     #[cfg(windows)]
     if start_hidden {
         return platform::ensure_daemon_running();
@@ -1837,7 +1846,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool) -> Result<(
         icons: IconCache::default(),
         grow_for_section: false,
         content_overflow: 0.0,
-        welcome_open,
+        welcome_open: welcome_open && !panel_only && !vault_popup,
         welcome_dont_show: false,
         pending_delete: None,
         app_draft_focus: false,
@@ -1858,6 +1867,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool) -> Result<(
         idle_frames: 0,
         v5: v5::Ui5::default(),
         panel_only,
+        vault_popup,
     };
     let viewport = {
         let mut vp = egui::ViewportBuilder::default()
@@ -1872,6 +1882,14 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool) -> Result<(
             vp = egui::ViewportBuilder::default()
                 .with_title(WINDOW_TITLE)
                 .with_inner_size(v5::TRAY_SIZE)
+                .with_decorations(false)
+                .with_always_on_top()
+                .with_resizable(false);
+        }
+        if vault_popup {
+            vp = egui::ViewportBuilder::default()
+                .with_title(WINDOW_TITLE)
+                .with_inner_size([360.0, 480.0])
                 .with_decorations(false)
                 .with_always_on_top()
                 .with_resizable(false);

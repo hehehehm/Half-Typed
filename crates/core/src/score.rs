@@ -57,7 +57,7 @@ impl Boldness {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Cautious => "Исправление только при высокой уверенности.",
+            Self::Cautious => "Низкая уверенность — без изменений.",
             Self::Typical => "Исправление при средней уверенности.",
             Self::Bold => "Исправление при более низкой уверенности.",
         }

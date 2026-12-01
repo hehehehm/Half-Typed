@@ -461,10 +461,8 @@ mod win {
         match msg {
             CALLBACK => {
                 let event = lparam as u32;
-                if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+                if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK || event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                     send_cmd(hwnd, TrayCmd::Show);
-                } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                    popup_menu(hwnd);
                 }
                 0
             }

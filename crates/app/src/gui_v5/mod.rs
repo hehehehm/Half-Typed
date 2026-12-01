@@ -5,6 +5,7 @@ mod kdbx;
 mod recovery;
 mod theme;
 mod ui;
+mod pages;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
@@ -125,6 +126,8 @@ pub struct Ui5 {
     pub toast: Option<(String, String, std::time::Instant)>,
     pub copies_dismissed: bool,
     pub tray_open: bool,
+    pub vault_search: String,
+    pub altgr_note: Option<String>,
 }
 
 impl Default for Ui5 {
@@ -141,6 +144,8 @@ impl Default for Ui5 {
             toast: None,
             copies_dismissed: false,
             tray_open: false,
+            vault_search: String::new(),
+            altgr_note: None,
         }
     }
 }

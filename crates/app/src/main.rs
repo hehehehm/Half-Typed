@@ -108,6 +108,8 @@ fn real_main() -> Result<(), String> {
             let open_vault = args.iter().any(|a| a == "--vault" || a == "vault");
             if args.iter().any(|a| a == "--panel") {
                 gui::run_tray_panel()
+            } else if args.iter().any(|a| a == "--vault-popup") {
+                gui::run_vault_popup()
             } else {
                 gui::run(open_vault, start_hidden)
             }

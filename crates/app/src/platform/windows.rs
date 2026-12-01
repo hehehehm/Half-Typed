@@ -1030,7 +1030,7 @@ pub fn type_text(text: &str) -> Result<(), String> {
 }
 
 fn summon_gui() {
-    show_settings(true);
+    crate::platform::spawn_settings_gui_vault_popup();
 }
 
 fn force_foreground(hwnd: HWND) {

@@ -40,21 +40,21 @@ fn entry<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-enum Edit {
+pub(crate) enum Edit {
     None,
     Login(Option<usize>, Login),
     Card(Option<usize>, Card),
 }
 
 pub struct VaultUi {
-    path: PathBuf,
-    vault: Option<Vault>,
-    pw1: String,
-    pw2: String,
-    msg: String,
-    edit: Edit,
-    reveal: Option<usize>,
-    confirm_delete: Option<(bool, usize)>,
+    pub(crate) path: PathBuf,
+    pub(crate) vault: Option<Vault>,
+    pub(crate) pw1: String,
+    pub(crate) pw2: String,
+    pub(crate) msg: String,
+    pub(crate) edit: Edit,
+    pub(crate) reveal: Option<usize>,
+    pub(crate) confirm_delete: Option<(bool, usize)>,
     last_activity: Instant,
     fill_result: Arc<Mutex<Option<String>>>,
 }
@@ -186,7 +186,7 @@ impl VaultUi {
         }
     }
 
-    fn save(&mut self) {
+    pub(crate) fn save(&mut self) {
         if let Some(v) = &self.vault {
             self.msg = match v.save(&self.path) {
                 Ok(()) => String::new(),
@@ -195,7 +195,7 @@ impl VaultUi {
         }
     }
 
-    fn fill(&mut self, ctx: &egui::Context, target: Option<String>, text: Zeroizing<String>) {
+    pub(crate) fn fill(&mut self, ctx: &egui::Context, target: Option<String>, text: Zeroizing<String>) {
         if text.is_empty() {
             self.msg = "Поле пустое — нечего подставлять.".into();
             return;

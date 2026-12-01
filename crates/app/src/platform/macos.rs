@@ -860,8 +860,7 @@ fn flush() {
                 true
             }
             Command::SummonGui => {
-                crate::platform::request_open_vault();
-                crate::tray::wake_gui();
+                crate::platform::spawn_settings_gui_vault_popup();
                 true
             }
         };

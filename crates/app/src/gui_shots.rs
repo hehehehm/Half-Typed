@@ -105,6 +105,7 @@ fn app_with_icons(cfg: Config, tab: Tab, light: bool, preload: bool) -> App {
         suggest_lock: None,
         v5: super::v5::Ui5::default(),
         panel_only: false,
+        vault_popup: false,
     }
 }
 
@@ -224,6 +225,7 @@ fn shots(with_vault: bool) -> Vec<Shot> {
     let mut a = app_with(sample_cfg(), Tab::Home, true);
     a.welcome_open = true;
     a.v5.wizard_step = 2;
+    a.v5.altgr_note = Some("Раскладка «Чешская»: AltGr+V вводит @ и не перехватывается. Сейф: левые Ctrl+Alt+V.".into());
     v.push(Shot { name: "20-first-run-keys", app: a, focus: focus(), size: home_sz, mac: false });
     let mut a = app_with(sample_cfg(), Tab::Home, true);
     a.welcome_open = true;
@@ -231,6 +233,7 @@ fn shots(with_vault: bool) -> Vec<Shot> {
     a.v5.calib.started = true;
     a.v5.calib.restrict_layouts(true, true);
     a.v5.calib.block = 1;
+    a.v5.calib.typed = "архивоволокоточ".into();
     a.v5.calib.done = true;
     a.v5.calib.suggested = Some(layout_keeper_core::score::Boldness::Cautious);
     a.v5.calib.applied = true;
@@ -252,7 +255,17 @@ fn shots(with_vault: bool) -> Vec<Shot> {
     a.v5.corrections = super::v5::sample_corrections();
     a.cfg.summon_migrated = true;
     a.cfg.notice_gen = 0;
+    a.v5.altgr_note = Some("«Чешская»: AltGr+V (@) не перехватывается. Сейф: левые Ctrl+Alt+V.".into());
     v.push(Shot { name: "25-hotkey-notice", app: a, focus: focus(), size: home_sz, mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Home, true);
+    a.vault_popup = true;
+    a.vault = unlocked_vault(&tmp_dir());
+    a.v5.vault_search = "поч".into();
+    v.push(Shot { name: "26-vault-popup", app: a, focus: focus(), size: egui::vec2(360.0, 480.0), mac: false });
+    let mut a = app_with(sample_cfg(), Tab::Home, true);
+    a.panel_only = true;
+    a.v5.corrections = super::v5::sample_corrections();
+    v.push(Shot { name: "27-tray-panel", app: a, focus: focus(), size: egui::vec2(340.0, 420.0), mac: false });
     for light in [true, false] {
         let d = if light { "" } else { "-dark" };
         let name = |s: &str| -> &'static str { Box::leak(format!("{s}{d}").into_boxed_str()) };

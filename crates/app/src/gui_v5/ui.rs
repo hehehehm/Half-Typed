@@ -15,6 +15,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
+        if self.vault_popup {
+            st::apply(ctx, !self.cfg.light_theme, theme::ACC);
+            let pal = Palette::new(self.cfg.light_theme);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(Color32::TRANSPARENT).inner_margin(Margin::same(8.0)))
+                .show(ctx, |ui| {
+                    self.vault_popup_v5(ui, pal, focus);
+                });
+            return;
+        }
         if self.panel_only {
             st::apply(ctx, !self.cfg.light_theme, theme::ACC);
             let pal = Palette::new(self.cfg.light_theme);
@@ -67,9 +77,9 @@ impl App {
                         self.about_v5(ui, pal);
                     } else {
                         match self.tab {
-                            Tab::Apps => self.apps_tab(ui),
-                            Tab::Words => self.words_tab(ui),
-                            Tab::Settings => self.settings_tab(ui),
+                            Tab::Apps => self.apps_v5(ui, pal, focus),
+                            Tab::Words => self.words_v5(ui, pal),
+                            Tab::Settings => self.settings_v5(ui, pal),
                             _ => {}
                         }
                     }
@@ -201,7 +211,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Исправлять опечатки").size(14.0).color(pal.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Checkbox::without_text(&mut self.cfg.fix_typos)).changed() {
+                        if theme::toggle(ui, pal, &mut self.cfg.fix_typos) {
                             self.save();
                         }
                     });
@@ -226,8 +236,13 @@ impl App {
                         ui.separator();
                     }
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&c.typed).size(14.0).color(pal.mutd));
-                        ui.label(egui::RichText::new(format!("→ {}", c.fixed)).size(14.0).strong().color(pal.ink));
+                        ui.allocate_ui_with_layout(Vec2::new(120.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(&c.typed).size(14.0).color(pal.mutd));
+                        });
+                        ui.allocate_ui_with_layout(Vec2::new(130.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new("→").size(14.0).color(pal.mutd));
+                            ui.label(egui::RichText::new(&c.fixed).size(14.0).strong().color(pal.ink));
+                        });
                         ui.label(egui::RichText::new(&c.app).size(13.0).color(pal.mutd));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if c.undone {
@@ -264,25 +279,40 @@ impl App {
     }
 
     fn summon_notice(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        theme::card(ui, pal, |ui| {
-            ui.label(egui::RichText::new("Сочетание сейфа: Ctrl+Alt+V").size(16.0).strong().color(pal.ink));
-            ui.label(
-                egui::RichText::new("Прежнее сочетание Ctrl+Shift+V больше не перехватывается и доступно программам.")
-                    .size(13.0)
-                    .color(pal.mutd),
-            );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if theme::primary(ui, pal, "Закрыть").clicked() {
-                    self.cfg.dismiss_summon_notice();
-                    self.save();
+        theme::info_blue(ui, pal, "Сочетание сейфа: Ctrl+Alt+V", "Прежнее сочетание Ctrl+Shift+V больше не перехватывается и доступно программам.");
+        ui.add_space(0.0);
+        egui::Frame::none()
+            .fill(pal.acc_soft)
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::symmetric(16.0, 0.0))
+            .show(ui, |ui| {
+                if let Some(note) = self.altgr_line() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(format!("△ {note}")).size(13.0).color(pal.warn));
                 }
-                if theme::secondary(ui, pal, "Вернуть Ctrl+Shift+V").clicked() {
-                    self.cfg.revert_summon_hotkey();
-                    self.save();
-                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if theme::primary(ui, pal, "Закрыть").clicked() {
+                        self.cfg.dismiss_summon_notice();
+                        self.save();
+                    }
+                    if theme::secondary(ui, pal, "Вернуть Ctrl+Shift+V").clicked() {
+                        self.cfg.revert_summon_hotkey();
+                        self.save();
+                    }
+                });
+                ui.add_space(16.0);
             });
-        });
+    }
+
+    fn altgr_line(&self) -> Option<String> {
+        if let Some(s) = &self.v5.altgr_note {
+            return Some(s.clone());
+        }
+        if cfg!(target_os = "macos") {
+            return None;
+        }
+        Some("В раскладках, где AltGr+V вводит символ, это нажатие не перехватывается. Сейф: левые Ctrl+Alt+V.".into())
     }
 
     fn first_run(&mut self, ui: &mut egui::Ui, pal: Palette) {
@@ -305,26 +335,32 @@ impl App {
                 }
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
-                    if self.v5.wizard_step > 0 && theme::link(ui, pal, "Назад").clicked() {
-                        let mut s = self.v5.wizard_step.saturating_sub(1);
-                        if s == 1 && !needs_permission_step() {
-                            s = 0;
+                    ui.vertical(|ui| {
+                        if self.v5.wizard_step > 0 && theme::muted_link(ui, pal, "Назад").clicked() {
+                            let mut s = self.v5.wizard_step.saturating_sub(1);
+                            if s == 1 && !needs_permission_step() {
+                                s = 0;
+                            }
+                            self.v5.wizard_step = s;
                         }
-                        self.v5.wizard_step = s;
-                    }
+                        if self.v5.wizard_step < 4 && self.v5.wizard_step != 3 {
+                            if theme::muted_link(ui, pal, "«Готово» — остальные параметры по умолчанию").clicked() {
+                                self.finish_wizard();
+                            }
+                        }
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let next = if self.v5.wizard_step >= 4 { "Готово" } else { "Дальше" };
                         if theme::primary(ui, pal, next).clicked() {
                             self.wiz_next();
                         }
-                        if self.v5.wizard_step < 4 && theme::secondary(ui, pal, "Готово").clicked() {
-                            self.finish_wizard();
-                        }
-                        if self.v5.wizard_step == 3 && self.v5.calib.started && !self.v5.calib.done {
+                        if self.v5.wizard_step == 3 && (self.v5.calib.started || self.v5.calib.done) {
                             if theme::secondary(ui, pal, "Пропустить калибровку").clicked() {
                                 self.v5.calib.skipped = true;
                                 self.v5.calib.started = false;
                             }
+                        } else if self.v5.wizard_step < 4 && theme::secondary(ui, pal, "Готово").clicked() {
+                            self.finish_wizard();
                         }
                     });
                 });
@@ -334,19 +370,27 @@ impl App {
 
     fn wizard_dots(&self, ui: &mut egui::Ui, pal: Palette) {
         let step = self.v5.wizard_step;
+        let col_w = 88.0;
+        let total = col_w * 5.0;
+        let start = ui.max_rect().center().x - total / 2.0;
+        let y = ui.cursor().min.y + 11.0;
+        for i in 0..4u8 {
+            let x0 = start + col_w * i as f32 + col_w / 2.0 + 12.0;
+            let x1 = start + col_w * (i as f32 + 1.0) + col_w / 2.0 - 12.0;
+            let col = if i < step { pal.acc } else { pal.line };
+            ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(2.0, col));
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            let left = start - ui.max_rect().left();
+            if left > 0.0 {
+                ui.add_space(left);
+            }
             for i in 0..5u8 {
-                if i > 0 {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), egui::Sense::hover());
-                    let y = r.center().y;
-                    let col = if i <= step { pal.acc } else { pal.line };
-                    ui.painter().line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(2.0, col));
-                }
                 ui.vertical(|ui| {
-                    ui.set_width(72.0);
+                    ui.set_width(col_w);
                     ui.horizontal(|ui| {
-                        ui.add_space((72.0 - 22.0) / 2.0);
+                        ui.add_space((col_w - 22.0) / 2.0);
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
                         let fill = if i <= step { pal.acc } else { pal.line };
                         ui.painter().circle_filled(r.center(), 11.0, fill);
@@ -358,13 +402,15 @@ impl App {
                             Color32::WHITE,
                         );
                     });
-                    let strong = i == step;
-                    ui.label(
-                        egui::RichText::new(WIZARD_TITLES[i as usize])
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        let mut t = egui::RichText::new(WIZARD_TITLES[i as usize])
                             .size(11.0)
-                            .color(if strong { pal.ink } else { pal.mutd })
-                            .strong(),
-                    );
+                            .color(if i == step { pal.ink } else { pal.mutd });
+                        if i == step {
+                            t = t.strong();
+                        }
+                        ui.label(t);
+                    });
                 });
             }
         });
@@ -416,11 +462,15 @@ impl App {
         ui.label(egui::RichText::new("Клавиши").size(26.0).strong().color(pal.ink));
         ui.label(egui::RichText::new("Значения по умолчанию. Для изменения выберите поле.").size(13.0).color(pal.mutd));
         ui.add_space(10.0);
-        key_row(ui, pal, "Конвертация (последнее слово)", &self.cfg.hotkey.to_string());
+        key_row(ui, pal, "Конвертация (последнее слово)", "Pause · macOS: Shift+Shift");
         key_row(ui, pal, "Отмена исправления", "Backspace сразу");
-        key_row(ui, pal, "Сейф у курсора", summon_label());
+        key_row(ui, pal, "Сейф у курсора", "Ctrl+Alt+V · macOS: Ctrl+Shift+V");
         let pause = self.cfg.pause_hotkey.as_ref().map(|h| h.to_string()).unwrap_or_else(|| "не задана".into());
         key_row(ui, pal, "Пауза исправления", &pause);
+        if let Some(note) = self.altgr_line() {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(format!("△ {note}")).size(13.0).color(pal.warn));
+        }
         ui.add_space(12.0);
         self.trial_box(ui, pal);
     }
@@ -550,37 +600,7 @@ impl App {
 
     fn vault_v5(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
         match self.v5.vault_pane {
-            VaultPane::Main => {
-                if self.vault.is_unlocked() {
-                    ui.horizontal(|ui| {
-                        if theme::secondary(ui, pal, "Копии в трёх местах").clicked() {
-                            self.v5.vault_pane = VaultPane::Copies;
-                        }
-                        if theme::secondary(ui, pal, "Ключ восстановления").clicked() {
-                            self.v5.ensure_recovery_secret();
-                            self.v5.vault_pane = VaultPane::Recovery;
-                        }
-                        if theme::secondary(ui, pal, "Импорт…").clicked() {
-                            self.v5.vault_pane = VaultPane::Import;
-                        }
-                    });
-                    ui.add_space(10.0);
-                } else if self.vault.entry_count().is_some() || true {
-                    if theme::link(ui, pal, "Открыть ключом восстановления").clicked() {
-                        self.v5.vault_pane = VaultPane::RecoverUnlock;
-                    }
-                    ui.add_space(8.0);
-                }
-                let mut idle = self.cfg.vault_idle_minutes;
-                let dirty = self.vault.show(ui, focus.app.clone(), &mut idle);
-                if idle != self.cfg.vault_idle_minutes {
-                    self.cfg.vault_idle_minutes = idle;
-                    self.save();
-                }
-                if dirty {
-                    self.save();
-                }
-            }
+            VaultPane::Main => self.vault_main_v5(ui, pal, focus),
             VaultPane::Copies => self.vault_copies(ui, pal),
             VaultPane::Recovery => self.vault_recovery(ui, pal),
             VaultPane::Import => self.vault_import(ui, pal),
@@ -589,13 +609,28 @@ impl App {
     }
 
     fn vault_copies(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        if theme::link(ui, pal, "← Сейф").clicked() {
-            self.v5.vault_pane = VaultPane::Main;
+        if self.vault.is_unlocked() {
+            let n = self.vault.entry_count().unwrap_or(0);
+            let mins = self.cfg.vault_idle_minutes;
+            theme::card(ui, pal, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Сейф открыт").size(18.0).strong().color(pal.ink));
+                        ui.label(egui::RichText::new(format!("{n} записей · автоблокировка через {mins} мин бездействия")).size(13.0).color(pal.mutd));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::secondary(ui, pal, "Запереть").clicked() {
+                            self.vault.lock();
+                            self.v5.vault_pane = VaultPane::Main;
+                        }
+                    });
+                });
+            });
+            ui.add_space(10.0);
         }
-        ui.add_space(8.0);
         let slots = copies::inspect(&self.cfg);
         theme::card(ui, pal, |ui| {
-            ui.label(egui::RichText::new("Копии в трёх местах").size(18.0).strong().color(pal.ink));
+            ui.label(egui::RichText::new("Копии в трёх местах").size(16.0).strong().color(pal.ink));
             if let Some(reason) = copies::stale_reason(&slots) {
                 ui.add_space(8.0);
                 theme::stale_banner(ui, pal, &reason);
@@ -671,12 +706,32 @@ impl App {
                 ui.label(egui::RichText::new("Это резерв, не синхронизация между компьютерами.").size(12.0).color(pal.mutd));
             }
         });
+        ui.add_space(10.0);
+        theme::card(ui, pal, |ui| {
+            ui.label(egui::RichText::new("Та же пометка в панели трея и на Доме — без смены значка и без уведомлений:").size(13.0).color(pal.ink));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                egui::Frame::none()
+                    .stroke(Stroke::new(1.0, pal.line))
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("Сейф: {}", self.vault.state_text())).size(13.0).color(pal.ink));
+                            if self.copies_mark_visible() {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                                ui.painter().circle_filled(r.center(), 3.5, pal.warn);
+                                ui.label(egui::RichText::new("копии устарели").size(13.0).color(pal.warn));
+                            }
+                            ui.label(egui::RichText::new(summon_label()).size(12.0).color(pal.mutd));
+                        });
+                    });
+                ui.label(egui::RichText::new("Скрытая пометка появится снова при изменении сейфа или через сутки.").size(12.0).color(pal.mutd));
+            });
+        });
     }
 
     fn vault_recovery(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        if theme::link(ui, pal, "← Сейф").clicked() {
-            self.v5.vault_pane = VaultPane::Main;
-        }
         ui.add_space(8.0);
         self.v5.ensure_recovery_secret();
         theme::card(ui, pal, |ui| {
@@ -718,12 +773,17 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("PIN-код").size(14.0).color(pal.ink));
-                    ui.add(egui::Checkbox::without_text(&mut self.v5.recovery.pin_on));
+                    let _ = theme::toggle(ui, pal, &mut self.v5.recovery.pin_on);
                     ui.label(egui::RichText::new("включено по умолчанию").size(12.0).color(pal.mutd));
                 });
                 if self.v5.recovery.pin_on {
-                    ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.pin).password(true).desired_width(180.0));
-                    ui.label(egui::RichText::new("не менее 6 цифр").size(12.0).color(pal.mutd));
+                    ui.horizontal(|ui| {
+                        let w = 220.0;
+                        ui.allocate_ui_with_layout(Vec2::new(w, theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            theme::field(ui, pal, &mut self.v5.recovery.pin, "", true);
+                        });
+                        ui.label(egui::RichText::new("не менее 6 цифр").size(12.0).color(pal.mutd));
+                    });
                 }
             } else {
                 ui.label(egui::RichText::new(&self.v5.recovery.paper).size(16.0).monospace().color(pal.ink));
@@ -739,40 +799,43 @@ impl App {
             let url = recovery::otpauth_url(&b32);
             let img = crate::gui::qr_image(&url);
             let tex = ui.ctx().load_texture("totp-qr", img, egui::TextureOptions::NEAREST);
-            ui.image((tex.id(), egui::vec2(144.0, 144.0)));
-            ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.totp_input).desired_width(160.0).hint_text("000000"));
-            if self.v5.recovery.totp_input.len() == 6 {
-                let unix = copies::now_unix();
-                self.v5.recovery.totp_ok = recovery::totp_ok(&self.v5.recovery.totp_secret, &self.v5.recovery.totp_input, unix);
-            }
-            if self.v5.recovery.totp_ok {
-                ui.label(egui::RichText::new("Код принят.").size(13.0).color(pal.ok));
-            }
-            ui.label(egui::RichText::new("Код не шифрует файл. Он запрашивается только при открытии ключом восстановления в Typed.").size(12.0).color(pal.mutd));
+            ui.horizontal(|ui| {
+                ui.image((tex.id(), egui::vec2(96.0, 96.0)));
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Отсканируйте в приложении-аутентификаторе и введите код для проверки:").size(13.0).color(pal.ink));
+                    ui.add_space(6.0);
+                    six_digits(ui, pal, &mut self.v5.recovery.totp_input);
+                    if self.v5.recovery.totp_input.len() == 6 {
+                        let unix = copies::now_unix();
+                        self.v5.recovery.totp_ok = recovery::totp_ok(&self.v5.recovery.totp_secret, &self.v5.recovery.totp_input, unix);
+                    }
+                    if self.v5.recovery.totp_ok {
+                        ui.label(egui::RichText::new("Код принят.").size(13.0).color(pal.ok));
+                    }
+                    ui.label(egui::RichText::new("Код не шифрует файл. Он запрашивается только при открытии ключом восстановления в Typed.").size(12.0).color(pal.mutd));
+                });
+            });
             ui.label(egui::RichText::new("Открытие ключом требует кода из приложения. Без пароля и приложения доступа нет.").size(12.0).color(pal.mutd));
             ui.add_space(8.0);
-            ui.checkbox(&mut self.v5.recovery.saved, "Ключ сохранён");
+            theme::checkbox(ui, pal, &mut self.v5.recovery.saved, "Ключ сохранён");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if theme::link(ui, pal, "Позже").clicked() {
+                if theme::muted_link(ui, pal, "Позже").clicked() {
                     self.v5.vault_pane = VaultPane::Main;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let same = self.drive_holds_copy();
                     let label = if let Some(p) = &self.v5.recovery.drive {
-                        format!("Записать на {}:", p.file_name().and_then(|s| s.to_str()).unwrap_or(""))
+                        let name = p.file_name().and_then(|s| s.to_str()).or_else(|| p.to_str()).unwrap_or("носитель");
+                        format!("Записать на {name}:")
                     } else {
                         "Записать ключ".into()
                     };
-                    if self.v5.recovery.media == KeyMedia::Drive && same {
-                        if theme::secondary(ui, pal, &label).clicked() && self.v5.recovery.saved {
-                            self.write_recovery_key();
-                        }
-                        if theme::secondary(ui, pal, "Выбрать другой носитель").clicked() {
-                            self.v5.recovery.drive = None;
-                        }
-                    } else if theme::secondary(ui, pal, &label).clicked() && self.v5.recovery.saved {
+                    if theme::secondary(ui, pal, &label).clicked() && self.v5.recovery.saved {
                         self.write_recovery_key();
+                    }
+                    if theme::secondary(ui, pal, "Выбрать другой носитель").clicked() {
+                        self.v5.recovery.drive = None;
                     }
                 });
             });
@@ -805,30 +868,41 @@ impl App {
     }
 
     fn vault_recover_unlock(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        if theme::link(ui, pal, "← Сейф").clicked() {
-            self.v5.vault_pane = VaultPane::Main;
-        }
-        ui.add_space(8.0);
         theme::card(ui, pal, |ui| {
             if self.v5.recovery.recover_step == 0 {
                 ui.label(egui::RichText::new("Шаг 1 из 2 · Ключ").size(16.0).strong().color(pal.ink));
                 ui.add_space(8.0);
-                ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.recover_paper).hint_text("Код с бумаги").desired_width(ui.available_width()));
+                ui.horizontal(|ui| {
+                    if theme::primary(ui, pal, "Носитель с ключом").clicked() {
+                        if let Some(p) = rfd_pick() {
+                            self.v5.recovery.recover_paper = p.display().to_string();
+                        }
+                    }
+                    if theme::secondary(ui, pal, "Ввести код с бумаги").clicked() {
+                    }
+                });
+                ui.add_space(6.0);
+                theme::field(ui, pal, &mut self.v5.recovery.recover_paper, "Код с бумаги", false);
                 if let Err(e) = recovery::decode_paper(&self.v5.recovery.recover_paper) {
                     if !self.v5.recovery.recover_paper.is_empty() && self.v5.recovery.recover_paper.chars().filter(|c| *c != '-').count() > 8 {
                         ui.label(egui::RichText::new(e).size(12.0).color(pal.warn));
                     }
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.recover_pin).password(true).hint_text("PIN ключа").desired_width(180.0));
-                if theme::primary(ui, pal, "Дальше").clicked() {
-                    if recovery::decode_paper(&self.v5.recovery.recover_paper).is_ok() {
-                        self.v5.recovery.recover_step = 1;
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(220.0, theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        theme::field(ui, pal, &mut self.v5.recovery.recover_pin, "PIN ключа", true);
+                    });
+                    if theme::primary(ui, pal, "Дальше").clicked() {
+                        if recovery::decode_paper(&self.v5.recovery.recover_paper).is_ok() {
+                            self.v5.recovery.recover_step = 1;
+                        }
                     }
-                }
+                });
             } else if !self.v5.recovery.offer_new_master {
                 ui.label(egui::RichText::new("Шаг 2 из 2 · Код из приложения").size(16.0).strong().color(pal.ink));
                 ui.label(egui::RichText::new("Ключ принят. Введите код из приложения:").size(14.0).color(pal.ink));
-                ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.recover_totp).desired_width(160.0));
+                six_digits(ui, pal, &mut self.v5.recovery.recover_totp);
                 ui.label(egui::RichText::new("До ввода верного кода записи недоступны.").size(12.0).color(pal.mutd));
                 ui.label(egui::RichText::new("При утере телефона откройте сейф паролем и привяжите приложение повторно.").size(12.0).color(pal.mutd));
                 if theme::primary(ui, pal, "Открыть").clicked() {
@@ -873,11 +947,6 @@ impl App {
     }
 
     fn vault_import(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        if theme::link(ui, pal, "← Сейф").clicked() {
-            self.v5.vault_pane = VaultPane::Main;
-            return;
-        }
-        ui.add_space(8.0);
         if let Some(n) = self.v5.import.done_count {
             theme::card(ui, pal, |ui| {
                 ui.label(egui::RichText::new(format!("Импортировано записей: {n}")).size(20.0).strong().color(pal.ink));
@@ -908,27 +977,24 @@ impl App {
             ui.label(egui::RichText::new("Импорт в сейф").size(22.0).strong().color(pal.ink));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let name = self.v5.import.path.as_ref().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("файл не выбран");
-                ui.label(egui::RichText::new(name).size(13.0).color(pal.ink));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::link(ui, pal, "Выбрать…").clicked() {
-                        if let Some(p) = rfd_pick() {
-                            self.load_import_file(p);
-                        }
+                let mut name = self.v5.import.path.as_ref().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("").to_string();
+                if name.is_empty() {
+                    name = "файл не выбран".into();
+                }
+                let _ = theme::field(ui, pal, &mut name, "файл не выбран", false);
+                if theme::link(ui, pal, "Выбрать…").clicked() {
+                    if let Some(p) = rfd_pick() {
+                        self.load_import_file(p);
                     }
-                });
+                }
             });
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Формат (определён автоматически, можно изменить)").size(12.0).color(pal.mutd));
             let mut fmt = self.v5.import.format;
             for f in [Format::Bitwarden, Format::KeePass, Format::OnePassword, Format::Browser, Format::OtherCsv] {
-                ui.horizontal(|ui| {
-                    if ui.radio(fmt == f, "").clicked() {
-                        fmt = f;
-                    }
-                    ui.label(egui::RichText::new(f.label()).size(14.0).color(pal.ink));
-                    ui.label(egui::RichText::new(f.hint()).size(13.0).color(pal.mutd));
-                });
+                if theme::radio(ui, pal, fmt == f, f.label(), f.hint()).clicked() {
+                    fmt = f;
+                }
             }
             if fmt != self.v5.import.format {
                 self.v5.import.format = fmt;
@@ -940,9 +1006,11 @@ impl App {
                 || (self.v5.import.format == Format::KeePass && self.v5.import.path.is_some());
             if kdbx_file {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new("Пароль базы KeePass").size(13.0).color(pal.ink));
-                let resp = ui.add(egui::TextEdit::singleline(&mut self.v5.import.kdbx_pass).password(true).desired_width(240.0));
-                if (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || theme::secondary(ui, pal, "Прочитать базу").clicked() {
+                ui.label(egui::RichText::new("KeePass (KDBX)").size(16.0).strong().color(pal.ink));
+                ui.label(egui::RichText::new("Пароль базы KeePass:").size(13.0).color(pal.ink));
+                let resp = theme::field(ui, pal, &mut self.v5.import.kdbx_pass, "", true);
+                ui.label(egui::RichText::new("После чтения затирается в памяти. Файл KDBX зашифрован и остаётся без изменений.").size(12.0).color(pal.mutd));
+                if (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || theme::primary(ui, pal, "Прочитать").clicked() {
                     self.reload_import_preview();
                 }
             }
@@ -982,15 +1050,6 @@ impl App {
         });
     }
 
-    fn about_v5(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        theme::card(ui, pal, |ui| {
-            ui.label(egui::RichText::new("О программе").size(22.0).strong().color(pal.ink));
-            ui.label(egui::RichText::new(format!("Typed {}", env!("CARGO_PKG_VERSION"))).size(14.0).color(pal.mutd));
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new("Поддержать").size(16.0).strong().color(pal.ink));
-            self.donate_tab(ui);
-        });
-    }
 }
 
 fn nav_item(ui: &mut egui::Ui, pal: Palette, label: &str, on: bool, extra: Option<&str>) -> bool {
@@ -1034,19 +1093,38 @@ fn nav_vault(ui: &mut egui::Ui, pal: Palette, label: &str, status: &str, on: boo
     r.clicked()
 }
 
-fn key_row(ui: &mut egui::Ui, pal: Palette, label: &str, value: &str) {
+fn six_digits(ui: &mut egui::Ui, pal: Palette, value: &mut String) {
+    value.retain(|c| c.is_ascii_digit());
+    if value.len() > 6 {
+        value.truncate(6);
+    }
+    let id = ui.id().with("six-digits");
+    let mut focus = ui.memory(|m| m.has_focus(id));
     ui.horizontal(|ui| {
-        ui.set_min_height(32.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for i in 0..6 {
+            let ch = value.chars().nth(i).unwrap_or(' ');
+            theme::digit_box(ui, pal, ch, focus && i == value.len().min(5));
+        }
+        let r = ui.add_sized(Vec2::ZERO, egui::TextEdit::singleline(value).id(id).frame(false));
+        if !focus {
+            r.request_focus();
+        }
+        let _ = focus;
+    });
+}
+
+fn key_row(ui: &mut egui::Ui, pal: Palette, label: &str, value: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(theme::ROW);
+        ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(label).size(14.0).color(pal.ink));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            egui::Frame::none()
-                .fill(pal.muted_bg)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(12.0, 6.0))
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(value).size(13.0).color(pal.ink));
-                });
-        });
+        ui.add_space(12.0);
+        let w = ui.available_width().max(200.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, theme::ROW), egui::Sense::hover());
+        ui.painter().rect(r, 8.0, pal.muted_bg, Stroke::NONE);
+        ui.painter().text(r.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, value, theme::font(13.0), pal.ink);
     });
 }
 
@@ -1162,7 +1240,7 @@ impl App {
             ui.label(egui::RichText::new(if self.cfg.paused { "Typed на паузе" } else { "Typed включён" }).size(16.0).strong().color(pal.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = !self.cfg.paused;
-                if ui.add(egui::Checkbox::without_text(&mut on)).changed() {
+                if theme::toggle(ui, pal, &mut on) {
                     self.cfg.paused = !on;
                     self.save();
                 }
@@ -1178,12 +1256,17 @@ impl App {
                 pick = l;
             }
         }
-        if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
-            if let Some(app) = focus.app.clone() {
-                self.cfg.set_layout(&app, pick);
-                self.save();
+        ui.horizontal(|ui| {
+            if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+                if let Some(app) = focus.app.clone() {
+                    self.cfg.set_layout(&app, pick);
+                    self.save();
+                }
             }
-        }
+            if focus.app.as_deref().is_some_and(|a| self.cfg.layout_for(a).is_some()) {
+                ui.label(egui::RichText::new("запомнено").size(12.0).color(pal.mutd));
+            }
+        });
         if theme::link(ui, pal, "Отключить в этой программе").clicked() {
             if let Some(app) = focus.app.clone() {
                 self.cfg.add_exception(&app);
@@ -1219,7 +1302,7 @@ impl App {
                 self.ui_visible = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::link(ui, pal, "Выход").clicked() {
+                if theme::muted_link(ui, pal, "Выход").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });

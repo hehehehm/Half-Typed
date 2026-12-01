@@ -435,8 +435,7 @@ impl Daemon {
                     }
                 }
                 Command::SummonGui => {
-                    crate::platform::request_open_vault();
-                    crate::platform::spawn_settings_gui_vault();
+                    crate::platform::spawn_settings_gui_vault_popup();
                 }
                 Command::ConvertSelection => log::debug!("convert selection is not supported on Linux yet"),
             }

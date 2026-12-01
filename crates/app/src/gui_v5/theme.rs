@@ -88,8 +88,7 @@ pub fn card(ui: &mut Ui, pal: Palette, add: impl FnOnce(&mut Ui)) {
 }
 
 pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
-    let r = ui.add_sized(
-        Vec2::new(0.0, ROW),
+    let r = ui.add(
         egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).size(14.0))
             .fill(pal.acc)
             .rounding(Rounding::same(BTN_R))
@@ -102,8 +101,7 @@ pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
 }
 
 pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
-    let r = ui.add_sized(
-        Vec2::new(0.0, ROW),
+    let r = ui.add(
         egui::Button::new(egui::RichText::new(text).color(pal.ink).size(14.0))
             .fill(pal.card)
             .stroke(Stroke::new(1.0, pal.line))
@@ -117,7 +115,11 @@ pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
 }
 
 pub fn link(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
-    let r = ui.add(egui::Label::new(egui::RichText::new(text).color(pal.acc).size(13.0)).sense(egui::Sense::click()));
+    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), font(13.0), pal.acc));
+    let size = Vec2::new(galley.size().x + 8.0, 24.0_f32.max(galley.size().y + 4.0));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let pos = egui::pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, pal.acc);
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -175,4 +177,120 @@ pub fn stale_banner(ui: &mut Ui, pal: Palette, text: &str) {
                 ui.label(egui::RichText::new(text).color(pal.warn).size(13.0));
             });
         });
+}
+
+
+pub fn toggle(ui: &mut Ui, pal: Palette, on: &mut bool) -> bool {
+    let size = Vec2::new(44.0, 24.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if *on { pal.acc } else { pal.line };
+    ui.painter().rect_filled(rect, 12.0, fill);
+    let x = if *on { rect.right() - 12.0 } else { rect.left() + 12.0 };
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 9.0, Color32::WHITE);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        *on = !*on;
+        true
+    } else {
+        false
+    }
+}
+
+pub fn field(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secret: bool) -> egui::Response {
+    let te = egui::TextEdit::singleline(value)
+        .hint_text(egui::RichText::new(hint).color(pal.mutd))
+        .desired_width(ui.available_width())
+        .password(secret)
+        .text_color(pal.ink)
+        .frame(false);
+    let r = egui::Frame::none()
+        .fill(pal.muted_bg)
+        .rounding(Rounding::same(BTN_R))
+        .inner_margin(Margin::symmetric(10.0, 4.0))
+        .show(ui, |ui| ui.add_sized(Vec2::new(ui.available_width(), ROW - 8.0), te))
+        .inner;
+    r
+}
+
+pub fn radio(ui: &mut Ui, pal: Palette, on: bool, label: &str, hint: &str) -> egui::Response {
+    let r = ui.allocate_response(Vec2::new(ui.available_width(), 28.0), egui::Sense::click());
+    let c = r.rect.left_center() + Vec2::new(8.0, 0.0);
+    ui.painter().circle_stroke(c, 7.0, Stroke::new(1.5, if on { pal.acc } else { pal.line }));
+    if on {
+        ui.painter().circle_filled(c, 4.0, pal.acc);
+    }
+    ui.painter().text(
+        c + Vec2::new(18.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font(14.0),
+        pal.ink,
+    );
+    if !hint.is_empty() {
+        ui.painter().text(
+            c + Vec2::new(18.0 + 110.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            hint,
+            font(13.0),
+            pal.mutd,
+        );
+    }
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+pub fn info_blue(ui: &mut Ui, pal: Palette, title: &str, body: &str) {
+    egui::Frame::none()
+        .fill(pal.acc_soft)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(Margin::same(16.0))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(title).color(pal.ink).size(16.0).strong());
+            if !body.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(body).color(pal.ink).size(13.0));
+            }
+        });
+}
+
+pub fn muted_link(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
+    let r = ui.add(egui::Label::new(egui::RichText::new(text).color(pal.mutd).size(13.0)).sense(egui::Sense::click()));
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+pub fn checkbox(ui: &mut Ui, pal: Palette, on: &mut bool, label: &str) -> bool {
+    let r = ui.allocate_response(Vec2::new(ui.available_width(), 22.0), egui::Sense::click());
+    let c = r.rect.left_center() + Vec2::new(8.0, 0.0);
+    let rect = egui::Rect::from_center_size(c, Vec2::splat(16.0));
+    ui.painter().rect(rect, 3.0, if *on { pal.acc } else { pal.card }, Stroke::new(1.5, if *on { pal.acc } else { pal.line }));
+    if *on {
+        ui.painter().line_segment([c + Vec2::new(-4.0, 1.0), c + Vec2::new(-1.0, 4.0)], Stroke::new(1.8, Color32::WHITE));
+        ui.painter().line_segment([c + Vec2::new(-1.0, 4.0), c + Vec2::new(5.0, -4.0)], Stroke::new(1.8, Color32::WHITE));
+    }
+    ui.painter().text(c + Vec2::new(16.0, 0.0), egui::Align2::LEFT_CENTER, label, font(14.0), pal.ink);
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if r.clicked() {
+        *on = !*on;
+        true
+    } else {
+        false
+    }
+}
+
+pub fn digit_box(ui: &mut Ui, pal: Palette, ch: char, focused: bool) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 40.0), egui::Sense::hover());
+    let stroke = if focused { Stroke::new(1.5, pal.acc) } else { Stroke::new(1.0, pal.line) };
+    ui.painter().rect(r, 6.0, pal.muted_bg, stroke);
+    if ch != ' ' && ch != ' ' {
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, ch.to_string(), font(18.0), pal.ink);
+    }
 }

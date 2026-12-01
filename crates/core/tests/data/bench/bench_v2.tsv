@@ -1658,3 +1658,11 @@ v01656	layout_word	ru	synthetic	ai-forever/spellcheck_benchmark RUSpellRU_test.j
 v01657	layout_word	ru	synthetic	ai-forever/spellcheck_benchmark RUSpellRU_test.json:1431 word=51 len=6	в юбке сильно выше колена цвета бешеной лососины и neakz[ морковного цвета собираю комплименты	в юбке сильно выше колена цвета бешеной лососины и туфлях морковного цвета собираю комплименты
 v01658	layout_word	ru	synthetic	ai-forever/spellcheck_benchmark GitHubTypoCorpusRu_test.json:25 word=74 len=10	деревом. В ней роли находятся на верхних уровнях, а операции — на нижних. Gjcthtlbyt	деревом. В ней роли находятся на верхних уровнях, а операции — на нижних. Посередине
 v01659	layout_word	ru	synthetic	ai-forever/spellcheck_benchmark MultidomainGold_web_test.json:371 word=81 len=8	Первоначально заносим все имеющиеся сведения в соответствующие поля персональной rfhnjxrb работника.	Первоначально заносим все имеющиеся сведения в соответствующие поля персональной карточки работника.
+v01660	app_ru_abbr	ru	synthetic	user report 2026-12-01	Отправил запрос в ПФР и жду ТЗ от заказчика.	Отправил запрос в ПФР и жду ТЗ от заказчика.
+v01661	app_ru_abbr	ru	synthetic	user report 2026-12-01	Отправил запрос в GAH и жду ответа.	Отправил запрос в ПФР и жду ответа.
+v01662	app_en_abbr	en	synthetic	user report 2026-12-01	Enable TLS for the API endpoint.	Enable TLS for the API endpoint.
+v01663	app_ru_particle	mixed	synthetic	user report 2026-12-01	Почему docker yt работает после обновления?	Почему docker не работает после обновления?
+v01664	app_ru_particle	mixed	synthetic	user report 2026-12-01	Поставил nginx b docker на сервер.	Поставил nginx и docker на сервер.
+v01665	keep_punct	mixed	synthetic	user report 2026-12-01	Смотри prefire? или boost, что лучше.	Смотри prefire? или boost, что лучше.
+v01666	layout_punct	mixed	synthetic	user report 2026-12-01	Возьми ищщыеб а не зкуашку.	Возьми boost, а не prefire.
+v01667	layout_punct	ru	synthetic	user report 2026-12-01	ghbdtn? rfr ltkf.	привет, как дела.

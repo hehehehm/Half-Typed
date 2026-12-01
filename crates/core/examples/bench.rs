@@ -205,7 +205,11 @@ fn main() {
                 if i >= entries.len() {
                     break;
                 }
-                let o = replay(&opts, &entries[i].input);
+                let mut app = opts.clone();
+                if let Some(l) = entries[i].category.strip_prefix("app_").and_then(|c| c.get(..2)) {
+                    app.preferred_lang = Some(if l == "ru" { Lang::Ru } else { Lang::En });
+                }
+                let o = replay(&app, &entries[i].input);
                 results.lock().unwrap().push((i, o));
             });
         }

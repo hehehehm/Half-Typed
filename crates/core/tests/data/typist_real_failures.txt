@@ -61,5 +61,5 @@ punct	ghbdtn?	привет,
 punct	ghbdtn!	привет!
 punct	ghbdtn/	привет.
 punct	руддщ,	hello?
-punct	руддщ.	hello/
+punct	руддщ.	hello.
 punct	руддщ!	hello!

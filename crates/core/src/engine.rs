@@ -137,6 +137,13 @@ const RESCUABLE_KEEPS: [&str; 4] = [
     LAYOUT_MODEL_KEEP,
 ];
 pub const RESCUE_MIN_LETTERS: usize = 4;
+const APP_LANG_REASON: &str = "app language: abbreviation or particle";
+const APP_LANG_KEEP: &str = "app language: unknown abbreviation";
+const PARTICLE_TYPED_RANK: u32 = 2000;
+const ABBR_CONV_RANK: u32 = 5000;
+const ABBR_CONV_RANK_SAME: u32 = 1000;
+const ABBR_MAX_LETTERS: usize = 5;
+const APP_PARTICLES: [&str; 12] = ["не", "и", "в", "на", "же", "ли", "бы", "а", "но", "с", "к", "у"];
 const HARD_KEEPS: [&str; 8] = [
     "never correct (undone by the user)",
     "user word in current layout",
@@ -150,6 +157,23 @@ const HARD_KEEPS: [&str; 8] = [
 const KNOWN_KEEPS: [&str; 2] = ["known word in current layout", "known word form in current layout"];
 const FILE_NAME_REASON: &str = "file name typed in the other layout";
 const USER_WORD_REASON: &str = "converted form is a user word";
+
+const MEANT_PUNCTUATION: &str = ".,?!:;";
+
+fn convert_boundary(b: &str, from: Lang) -> String {
+    b.chars()
+        .map(|c| {
+            let m = layout::convert_punctuation(&c.to_string(), from);
+            if MEANT_PUNCTUATION.contains(c) && !m.chars().all(|x| MEANT_PUNCTUATION.contains(x)) { c.to_string() } else { m }
+        })
+        .collect()
+}
+
+fn in_dict(word: &str, lang: Lang) -> bool {
+    let d = dict::get(lang);
+    let n = Dictionary::normalize(word);
+    d.rank(&n).is_some() || d.in_full_forms(&n) || d.contains(word)
+}
 
 impl Default for EngineOptions {
     fn default() -> Self {
@@ -623,7 +647,7 @@ impl Engine {
             Decision::Convert { text, target, reason } => {
                 log::debug!("autocorrect: convert word of {} chars to {} ({})", token.chars().count(), target, reason);
                 if let Some(src) = layout::detect_script(&token).filter(|&s| s != target) {
-                    b = layout::convert_punctuation(&b, src);
+                    b = convert_boundary(&b, src);
                 }
                 let typed = if already_typed { 1 } else { 0 };
                 let rep = Replacement {
@@ -664,6 +688,9 @@ impl Engine {
         if layout::detect_script(&last.word) != Some(orig.other()) {
             return None;
         }
+        if self.options.preferred_lang == Some(orig.other()) && APP_PARTICLES.contains(&last.word.to_lowercase().as_str()) {
+            return None;
+        }
         let (text, target) = match decision {
             Decision::Keep(_) => (token.to_string(), layout::detect_script(token)?),
             Decision::Convert { text, target, .. } => (text.clone(), *target),
@@ -683,7 +710,7 @@ impl Engine {
         let mut bnd = String::new();
         bnd.push(boundary);
         if target != layout::detect_script(token).unwrap_or(target) {
-            bnd = layout::convert_punctuation(&bnd, target.other());
+            bnd = convert_boundary(&bnd, target.other());
         }
         let rep = Replacement { delete, insert: format!("{letter} {text}{bnd}"), target: orig };
         let lw = self.last.as_mut()?;
@@ -864,6 +891,14 @@ impl Engine {
     fn layout_model_check(&self, token: &str, d: Decision) -> Decision {
         let Some(src) = layout::detect_script(token) else { return d };
         let sp = self.options.score;
+        if let Some(app) = self.options.preferred_lang {
+            let hard = matches!(&d, Decision::Keep(r) if HARD_KEEPS.contains(r));
+            if !hard {
+                if let Some(choice) = self.app_language_choice(token, src, app) {
+                    return choice;
+                }
+            }
+        }
         if let Decision::Keep(r) = &d {
             if !HARD_KEEPS.contains(r) && self.after_auto_switch(src) {
                 if let Some(text) = self.switch_back(token, src) {
@@ -939,6 +974,38 @@ impl Engine {
             return false;
         }
         layout::detect_script(&conv) == Some(src.other()) && known_reading(&conv, src.other())
+    }
+
+    fn app_language_choice(&self, token: &str, src: Lang, app: Lang) -> Option<Decision> {
+        let core = trim_non_letters(token);
+        let letters: Vec<char> = core.chars().collect();
+        if letters.is_empty() || !letters.iter().all(|c| c.is_alphabetic()) {
+            return None;
+        }
+        let conv = layout::convert(token, src);
+        let cc = trim_non_letters(&conv).to_string();
+        if !cc.chars().all(char::is_alphabetic) || layout::detect_script(&cc) != Some(src.other()) {
+            return None;
+        }
+        let to_app = Decision::Convert { text: conv.clone(), target: app, reason: APP_LANG_REASON };
+        let caps = letters.len() >= 2 && letters.len() <= ABBR_MAX_LETTERS && letters.iter().all(|c| c.is_uppercase());
+        let conv_common = dict::get(src.other()).rank(&Dictionary::normalize(&cc)).is_some_and(|r| r < if src == app { ABBR_CONV_RANK_SAME } else { ABBR_CONV_RANK });
+        if caps && src == app && (in_dict(core, src) || !conv_common) {
+            return Some(Decision::Keep(APP_LANG_KEEP));
+        }
+        let typed_common = dict::get(src).rank(&Dictionary::normalize(core)).is_some_and(|r| r < ABBR_CONV_RANK_SAME);
+        if caps && src != app && !typed_common && !conv_common {
+            return Some(to_app);
+        }
+        let common = dict::get(src).rank(&Dictionary::normalize(core)).is_some_and(|r| r < PARTICLE_TYPED_RANK);
+        let single_ok = letters.len() > 1 || self.options.convert_single_letters;
+        if src != app && letters.len() <= 2 && !common && single_ok {
+            let lower = cc.to_lowercase();
+            if APP_PARTICLES.contains(&lower.as_str()) && app == Lang::Ru {
+                return Some(to_app);
+            }
+        }
+        None
     }
 
     fn switch_back(&self, token: &str, src: Lang) -> Option<String> {
@@ -2459,6 +2526,71 @@ mod tests {
         }
     }
 
+    fn pref_engine(l: Lang) -> Engine {
+        let mut e = typo_engine();
+        e.options.preferred_lang = Some(l);
+        e
+    }
+
+    fn last_insert(e: &mut Engine, s: &str) -> Option<String> {
+        type_str(e, s).last().map(|r| r.insert.clone())
+    }
+
+    #[test]
+    fn unknown_abbreviation_follows_the_app_language() {
+        for (l, typed, want) in [
+            (Lang::Ru, "ПФР ", None),
+            (Lang::Ru, "ТЗ ", None),
+            (Lang::En, "TLS ", None),
+            (Lang::Ru, "GAH ", Some("ПФР ")),
+            (Lang::Ru, "NP ", Some("ТЗ ")),
+            (Lang::En, "ЕДЫ ", Some("TLS ")),
+        ] {
+            let mut e = pref_engine(l);
+            assert_eq!(last_insert(&mut e, typed).as_deref(), want, "{typed}");
+        }
+    }
+
+    #[test]
+    fn particles_after_a_foreign_word_return_to_the_app_language() {
+        for (typed, want) in [("yt ", "не "), ("b ", "и "), ("yf ", "на "), ("kb ", "ли ")] {
+            let mut e = pref_engine(Lang::Ru);
+            type_str(&mut e, "Поставил nginx ");
+            let r = type_str(&mut e, typed);
+            assert_eq!(r.last().map(|x| x.insert.as_str()), Some(want), "{typed}");
+            assert_eq!(r.last().map(|x| x.target), Some(Lang::Ru), "{typed}");
+            assert!(type_str(&mut e, "docker ").is_empty(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn punctuation_ends_the_word_and_keeps_its_meaning() {
+        for typed in ["prefire? ", "boost, ", "или ", "boost,", "prefire?"] {
+            let mut e = pref_engine(Lang::Ru);
+            assert_eq!(last_insert(&mut e, typed), None, "{typed}");
+        }
+        let mut e = pref_engine(Lang::Ru);
+        assert_eq!(last_insert(&mut e, "зкуашку,").as_deref(), Some("prefire?"));
+        for (typed, want) in [("ghbdtn? ", "привет, "), ("ghbdtn, ", "привет, "), ("ghbdtn. ", "привет. "), ("k.,k. ", "люблю ")] {
+            let mut e = pref_engine(Lang::Ru);
+            let mut out = String::new();
+            for c in typed.chars() {
+                out.push(c);
+                if let Some(r) = e.feed(Key::Char(c), false) {
+                    let keep = out.chars().count() - r.delete;
+                    out = out.chars().take(keep).collect::<String>() + &r.insert;
+                }
+            }
+            assert_eq!(out, want, "{typed}");
+        }
+        let mut e = pref_engine(Lang::Ru);
+        assert_eq!(last_insert(&mut e, "зкуашку?").as_deref(), Some("prefire?"));
+        let mut e = pref_engine(Lang::Ru);
+        assert_eq!(last_insert(&mut e, "ищщые.").as_deref(), Some("boost."));
+        let mut e = pref_engine(Lang::Ru);
+        assert_eq!(last_insert(&mut e, "ghbdtn?").as_deref(), Some("привет,"));
+    }
+
     #[test]
     fn score_params_reach_the_engine() {
         let mut e = typo_engine();
@@ -2559,7 +2691,7 @@ mod tests {
             delete: 6, insert: "hello?".into(), target: Lang::En,
         }]);
         assert_eq!(type_str(&mut engine(), "руддщ."), vec![Replacement {
-            delete: 6, insert: "hello/".into(), target: Lang::En,
+            delete: 6, insert: "hello.".into(), target: Lang::En,
         }]);
         assert_eq!(type_str(&mut engine(), "ghbdtn/"), vec![Replacement {
             delete: 7, insert: "привет.".into(), target: Lang::Ru,

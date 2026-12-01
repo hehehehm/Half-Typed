@@ -136,13 +136,27 @@ pub fn spawn_settings_gui_vault() {
     spawn_settings_gui_inner(true);
 }
 
+pub fn spawn_settings_gui_panel() {
+    spawn_settings_gui_inner_mode("panel");
+}
+
 fn spawn_settings_gui_inner(vault: bool) {
+    if vault {
+        spawn_settings_gui_inner_mode("vault");
+    } else {
+        spawn_settings_gui_inner_mode("gui");
+    }
+}
+
+fn spawn_settings_gui_inner_mode(mode: &str) {
     match std::env::current_exe() {
         Ok(exe) => {
             let mut cmd = std::process::Command::new(exe);
             cmd.arg("gui");
-            if vault {
+            if mode == "vault" {
                 cmd.arg("--vault");
+            } else if mode == "panel" {
+                cmd.arg("--panel");
             }
             #[cfg(windows)]
             {

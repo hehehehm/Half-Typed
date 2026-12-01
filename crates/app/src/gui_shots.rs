@@ -104,6 +104,7 @@ fn app_with_icons(cfg: Config, tab: Tab, light: bool, preload: bool) -> App {
         suggest_sel: 0,
         suggest_lock: None,
         v5: super::v5::Ui5::default(),
+        panel_only: false,
     }
 }
 

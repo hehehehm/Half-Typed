@@ -21,6 +21,9 @@ arboard = { version = "3", default-features = false }
 qrcodegen = "1.8"
 ab_glyph = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+chacha20 = "0.9"
+argon2 = "0.5"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = "2.21"

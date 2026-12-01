@@ -1498,8 +1498,11 @@ version = "0.3.86"
 dependencies = [
  "ab_glyph",
  "arboard",
+ "argon2",
+ "chacha20",
  "eframe",
  "env_logger",
+ "flate2",
  "image",
  "layout_keeper_core",
  "libc",

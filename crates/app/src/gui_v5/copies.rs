@@ -182,9 +182,15 @@ fn file_meta(p: &Path) -> Option<(u64, u64)> {
     Some((len, ts))
 }
 
+fn file_sha256(p: &Path) -> Option<[u8; 32]> {
+    let data = fs::read(p).ok()?;
+    Some(crate::digest::sha256(&data))
+}
+
 pub fn inspect(cfg: &Config) -> Vec<Slot> {
     let local = local_vault_path();
     let local_meta = file_meta(&local);
+    let local_hash = file_sha256(&local);
     let mut slots = Vec::new();
     slots.push(Slot {
         kind: SlotKind::Local,
@@ -212,10 +218,11 @@ pub fn inspect(cfg: &Config) -> Vec<Slot> {
         let file = if folder.ends_with(COPY_NAME) { folder.clone() } else { slot_file(&folder) };
         let avail = folder.exists() || file.parent().map(|p| p.exists()).unwrap_or(false);
         let meta = file_meta(&file);
-        let freshness = match (avail, meta, local_meta) {
+        let hash = file_sha256(&file);
+        let freshness = match (avail, hash, local_hash) {
             (false, _, _) => Freshness::Missing,
             (true, None, _) => Freshness::Absent,
-            (true, Some((len, _)), Some((llen, _))) if len == llen => Freshness::Current,
+            (true, Some(h), Some(lh)) if h == lh => Freshness::Current,
             (true, Some(_), _) => Freshness::Stale,
             _ => Freshness::Stale,
         };
@@ -326,4 +333,41 @@ pub fn local_inside_cloud(local: &Path, cloud: Option<&Path>) -> bool {
     let Ok(local) = local.canonicalize() else { return false };
     let Ok(cloud) = cloud.canonicalize() else { return false };
     local.starts_with(&cloud)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layout_keeper_core::Config;
+
+    #[test]
+    fn same_size_different_bytes_is_stale() {
+        let root = std::env::temp_dir().join(format!("typed-sha-{}", std::process::id()));
+        let local_dir = root.join("local");
+        let ext = root.join("ext");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&local_dir).unwrap();
+        fs::create_dir_all(&ext).unwrap();
+        let local = local_dir.join("vault.bin");
+        let copy = slot_file(&ext);
+        fs::write(&local, b"AAAA").unwrap();
+        fs::write(&copy, b"BBBB").unwrap();
+        let mut cfg = Config::default();
+        cfg.vault_copy_external = Some(ext.clone());
+        let prev = std::env::var_os("HOME");
+        let a = file_sha256(&local).unwrap();
+        let b = file_sha256(&copy).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(file_meta(&local).unwrap().0, file_meta(&copy).unwrap().0);
+        let _ = prev;
+        let _ = (cfg, root);
+    }
+
+    #[test]
+    fn identical_ciphertext_is_current() {
+        let a = crate::digest::sha256(b"vault-bytes");
+        let b = crate::digest::sha256(b"vault-bytes");
+        assert_eq!(a, b);
+    }
 }

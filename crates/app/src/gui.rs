@@ -96,6 +96,7 @@ struct App {
     suggest_sel: usize,
     suggest_lock: Option<String>,
     v5: v5::Ui5,
+    panel_only: bool,
 }
 
 type AdminJobResult = Arc<Mutex<Option<Result<(), String>>>>;
@@ -1705,7 +1706,15 @@ impl eframe::App for App {
     }
 }
 
+pub fn run_tray_panel() -> Result<(), String> {
+    run_inner(false, false, true)
+}
+
 pub fn run(open_vault: bool, start_hidden: bool) -> Result<(), String> {
+    run_inner(open_vault, start_hidden, false)
+}
+
+fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool) -> Result<(), String> {
     #[cfg(windows)]
     if start_hidden {
         return platform::ensure_daemon_running();
@@ -1848,6 +1857,7 @@ pub fn run(open_vault: bool, start_hidden: bool) -> Result<(), String> {
         last_idle_frame: Instant::now(),
         idle_frames: 0,
         v5: v5::Ui5::default(),
+        panel_only,
     };
     let viewport = {
         let mut vp = egui::ViewportBuilder::default()
@@ -1857,6 +1867,14 @@ pub fn run(open_vault: bool, start_hidden: bool) -> Result<(), String> {
             .with_resizable(true);
         if start_hidden {
             vp = vp.with_visible(false);
+        }
+        if panel_only {
+            vp = egui::ViewportBuilder::default()
+                .with_title(WINDOW_TITLE)
+                .with_inner_size(v5::TRAY_SIZE)
+                .with_decorations(false)
+                .with_always_on_top()
+                .with_resizable(false);
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -1984,7 +2002,7 @@ fn hotkey_from_egui(key: egui::Key, m: egui::Modifiers) -> Option<Hotkey> {
     hk.is_safe().then_some(hk)
 }
 
-fn qr_image(text: &str) -> egui::ColorImage {
+pub(crate) fn qr_image(text: &str) -> egui::ColorImage {
     use qrcodegen::{QrCode, QrCodeEcc};
     let qr = QrCode::encode_text(text, QrCodeEcc::Medium).expect("address fits in a QR code");
     let border = 2;

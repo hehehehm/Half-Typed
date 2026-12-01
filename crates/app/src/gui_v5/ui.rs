@@ -15,6 +15,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
+        if self.panel_only {
+            st::apply(ctx, !self.cfg.light_theme, theme::ACC);
+            let pal = Palette::new(self.cfg.light_theme);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(16.0)))
+                .show(ctx, |ui| {
+                    self.paint_tray_panel(ui, pal, focus);
+                });
+            if self.ui_visible {
+                crate::platform::spawn_settings_gui();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
         self.handle_shortcuts(ctx);
         if self.tab == Tab::Apps {
             self.catalog.ensure_scan();
@@ -722,7 +736,10 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Отсканируйте в приложении-аутентификаторе и введите код для проверки:").size(13.0).color(pal.ink));
             });
-            ui.label(egui::RichText::new(recovery::otpauth_url(&b32)).size(11.0).monospace().color(pal.mutd));
+            let url = recovery::otpauth_url(&b32);
+            let img = crate::gui::qr_image(&url);
+            let tex = ui.ctx().load_texture("totp-qr", img, egui::TextureOptions::NEAREST);
+            ui.image((tex.id(), egui::vec2(144.0, 144.0)));
             ui.add(egui::TextEdit::singleline(&mut self.v5.recovery.totp_input).desired_width(160.0).hint_text("000000"));
             if self.v5.recovery.totp_input.len() == 6 {
                 let unix = copies::now_unix();
@@ -828,6 +845,8 @@ impl App {
                                     || recovery::totp_ok(&self.v5.recovery.totp_secret, &self.v5.recovery.recover_totp, copies::now_unix())
                             };
                             if ok {
+                                self.v5.recovery.secret = secret;
+                                self.v5.recovery.pin = pin.to_string();
                                 self.vault.take_recovered(v);
                                 self.v5.recovery.offer_new_master = true;
                             }
@@ -840,6 +859,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if theme::primary(ui, pal, "Сохранить пароль").clicked() && !self.v5.recovery.new_master.is_empty() {
                         self.vault.change_recovered_password(&self.v5.recovery.new_master);
+                        self.rewrite_recovery_keys();
                         self.v5.vault_pane = VaultPane::Main;
                         self.v5.recovery.offer_new_master = false;
                     }
@@ -893,14 +913,7 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if theme::link(ui, pal, "Выбрать…").clicked() {
                         if let Some(p) = rfd_pick() {
-                            if let Ok(data) = std::fs::read_to_string(&p) {
-                                let fmt = import::detect(&p, &data);
-                                let existing = self.vault.data_ref().cloned().unwrap_or_default();
-                                let preview = import::parse(&p, &data, fmt, &existing);
-                                self.v5.import.format = fmt;
-                                self.v5.import.preview = Some(preview);
-                            }
-                            self.v5.import.path = Some(p);
+                            self.load_import_file(p);
                         }
                     }
                 });
@@ -919,9 +932,18 @@ impl App {
             }
             if fmt != self.v5.import.format {
                 self.v5.import.format = fmt;
-                if let (Some(p), Ok(data)) = (self.v5.import.path.as_ref(), self.v5.import.path.as_ref().map(|p| std::fs::read_to_string(p)).unwrap_or(Ok(String::new()))) {
-                    let existing = self.vault.data_ref().cloned().unwrap_or_default();
-                    self.v5.import.preview = Some(import::parse(p, &data, fmt, &existing));
+                if self.v5.import.path.is_some() {
+                    self.reload_import_preview();
+                }
+            }
+            let kdbx_file = self.v5.import.path.as_ref().and_then(|p| p.extension()).and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("kdbx")).unwrap_or(false)
+                || (self.v5.import.format == Format::KeePass && self.v5.import.path.is_some());
+            if kdbx_file {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Пароль базы KeePass").size(13.0).color(pal.ink));
+                let resp = ui.add(egui::TextEdit::singleline(&mut self.v5.import.kdbx_pass).password(true).desired_width(240.0));
+                if (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || theme::secondary(ui, pal, "Прочитать базу").clicked() {
+                    self.reload_import_preview();
                 }
             }
             if let Some(pr) = self.v5.import.preview.as_ref() {
@@ -1029,10 +1051,106 @@ fn key_row(ui: &mut egui::Ui, pal: Palette, label: &str, value: &str) {
 }
 
 fn rfd_pick() -> Option<std::path::PathBuf> {
-    None
+    pick_system_file()
+}
+
+fn pick_system_file() -> Option<std::path::PathBuf> {
+    let title = "Импорт в сейф";
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='{title}'; $d.Filter='Базы и таблицы (*.kdbx;*.csv;*.json)|*.kdbx;*.csv;*.json|Все файлы (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){{$d.FileName}}"
+        );
+        if let Ok(out) = std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", &script]).output() {
+            if out.status.success() {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() {
+                    return Some(std::path::PathBuf::from(p));
+                }
+            }
+        }
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!("POSIX path of (choose file with prompt \"{title}\")");
+        if let Ok(out) = std::process::Command::new("osascript").args(["-e", &script]).output() {
+            if out.status.success() {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() {
+                    return Some(std::path::PathBuf::from(p));
+                }
+            }
+        }
+        return None;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = title;
+        let candidates: &[(&str, &[&str])] = &[
+            ("zenity", &["--file-selection", &format!("--title={title}"), "--file-filter=Базы и таблицы | *.kdbx *.csv *.json"]),
+            ("kdialog", &["--getopenfilename", ".", "*.kdbx *.csv *.json"]),
+            ("yad", &["--file-selection", "--title=Импорт в сейф"]),
+        ];
+        for (bin, args) in candidates {
+            if let Ok(out) = std::process::Command::new(bin).args(*args).output() {
+                if out.status.success() {
+                    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !p.is_empty() {
+                        return Some(std::path::PathBuf::from(p));
+                    }
+                }
+            }
+        }
+        None
+    }
 }
 
 impl App {
+    fn load_import_file(&mut self, p: std::path::PathBuf) {
+        let hint = std::fs::read(&p).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+        self.v5.import.format = import::detect(&p, &hint);
+        self.v5.import.path = Some(p);
+        self.v5.import.preview = None;
+        self.v5.import.kdbx_pass.clear();
+        let kdbx = self.v5.import.path.as_ref().and_then(|x| x.extension()).and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("kdbx")).unwrap_or(false);
+        if !kdbx {
+            self.reload_import_preview();
+        }
+    }
+
+    fn reload_import_preview(&mut self) {
+        let Some(p) = self.v5.import.path.clone() else { return };
+        let existing = self.vault.data_ref().cloned().unwrap_or_default();
+        self.v5.import.preview = Some(import::parse_file(&p, &self.v5.import.kdbx_pass, &existing));
+    }
+
+    fn rewrite_recovery_keys(&mut self) {
+        let secret = if !self.v5.recovery.secret.is_empty() {
+            self.v5.recovery.secret.clone()
+        } else {
+            recovery::decode_paper(&self.v5.recovery.recover_paper).unwrap_or_default()
+        };
+        if secret.is_empty() {
+            return;
+        }
+        let pin = if !self.v5.recovery.pin.is_empty() {
+            self.v5.recovery.pin.as_str()
+        } else {
+            self.v5.recovery.recover_pin.as_str()
+        };
+        let local = recovery::rec_path_next_to(&copies::local_vault_path());
+        let mut paths = vec![local];
+        if let Some(d) = &self.v5.recovery.drive {
+            paths.push(d.join(recovery::KEY_FILE_NAME));
+        }
+        if let Some(v) = self.vault.unlocked_vault() {
+            for path in paths {
+                let _ = v.write_recovery(&secret, pin, &path);
+            }
+        }
+    }
+
     pub(in crate::gui) fn paint_tray_panel(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
         if self.cfg.wants_summon_notice() {
             self.summon_notice(ui, pal);

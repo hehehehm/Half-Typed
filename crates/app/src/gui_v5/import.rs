@@ -73,11 +73,42 @@ pub fn detect(path: &std::path::Path, head: &str) -> Format {
     Format::OtherCsv
 }
 
+pub fn parse_file(path: &std::path::Path, password: &str, existing: &VaultData) -> Preview {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut p = Preview::default();
+            p.error = Some(e.to_string());
+            return p;
+        }
+    };
+    let kdbx = path.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("kdbx")).unwrap_or(false)
+        || (bytes.len() >= 8 && bytes[0..4] == [0x03, 0xD9, 0xA2, 0x9A] && bytes[4..8] == [0x67, 0xFB, 0x4B, 0xB5]);
+    if kdbx {
+        if password.is_empty() {
+            let mut p = Preview::default();
+            p.error = Some("Введите пароль базы KeePass.".into());
+            return p;
+        }
+        return match super::kdbx::parse(&bytes, password) {
+            Ok(mut p) => {
+                p.duplicates = count_duplicates(&p, existing);
+                p
+            }
+            Err(e) => {
+                let mut p = Preview::default();
+                p.error = Some(e);
+                p
+            }
+        };
+    }
+    let data = String::from_utf8_lossy(&bytes);
+    parse(path, &data, detect(path, &data), existing)
+}
+
 pub fn parse(path: &std::path::Path, data: &str, fmt: Format, existing: &VaultData) -> Preview {
     if path.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("kdbx")).unwrap_or(false) {
-        let mut p = Preview::default();
-        p.error = Some("KDBX читается в отдельном шаге, после ввода пароля базы.".into());
-        return p;
+        return parse_file(path, "", existing);
     }
     let mut p = match fmt {
         Format::Bitwarden if data.trim_start().starts_with('{') || data.trim_start().starts_with('[') => parse_bitwarden_json(data),

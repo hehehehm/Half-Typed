@@ -1,6 +1,7 @@
 mod calib;
 mod copies;
 mod import;
+mod kdbx;
 mod recovery;
 mod theme;
 mod ui;

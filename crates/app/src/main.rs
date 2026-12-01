@@ -15,6 +15,7 @@ mod app_id;
 mod app_catalog;
 mod brand;
 mod controller;
+mod digest;
 mod gui;
 mod icons;
 mod logos;
@@ -104,7 +105,11 @@ fn real_main() -> Result<(), String> {
         }
         "gui" | "settings" => {
             let open_vault = args.iter().any(|a| a == "--vault" || a == "vault");
-            gui::run(open_vault, start_hidden)
+            if args.iter().any(|a| a == "--panel") {
+                gui::run_tray_panel()
+            } else {
+                gui::run(open_vault, start_hidden)
+            }
         }
         "vault" => match args.get(1).map(String::as_str) {
             Some("status") | None => {

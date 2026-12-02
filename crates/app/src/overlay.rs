@@ -17,6 +17,13 @@ pub fn show_text(text: &str) {
         .ok();
 }
 
+pub fn show_layout(label: &str) {
+    #[cfg(windows)]
+    windows::chip(label);
+    #[cfg(not(windows))]
+    show_text(label);
+}
+
 pub fn dismiss() {
     GEN.fetch_add(1, Ordering::SeqCst);
 }
@@ -132,12 +139,97 @@ mod windows {
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
         PeekMessageW, PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage,
         CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, PM_REMOVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
-        WM_DESTROY, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WM_DESTROY, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows_sys::Win32::Foundation::POINT;
 
     struct Ctx {
         text: Vec<u16>,
+    }
+
+    pub fn chip(label: &str) {
+        let gen = super::GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let label = label.to_string();
+        std::thread::Builder::new()
+            .name("typed-layout".into())
+            .spawn(move || paint_chip(gen, &label))
+            .ok();
+    }
+
+    fn paint_chip(gen: u64, text: &str) {
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        wide.push(0);
+        let class: Vec<u16> = "TypedLayoutChip\0".encode_utf16().collect();
+        unsafe {
+            let hinst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(ptr::null());
+            let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(wndproc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: ptr::null_mut(),
+                hCursor: ptr::null_mut(),
+                hbrBackground: CreateSolidBrush(0x00F23C28),
+                lpszMenuName: ptr::null(),
+                lpszClassName: class.as_ptr(),
+            };
+            RegisterClassW(&wc);
+            let pt = caret_or_cursor();
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
+                class.as_ptr(),
+                ptr::null(),
+                WS_POPUP,
+                pt.x + 4,
+                (pt.y + 18).max(0),
+                46,
+                26,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                hinst,
+                ptr::null(),
+            );
+            if hwnd.is_null() {
+                return;
+            }
+            let boxed = Box::into_raw(Box::new(Ctx { text: wide }));
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(
+                hwnd,
+                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                boxed as isize,
+            );
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let start = std::time::Instant::now();
+            let mut msg = std::mem::zeroed();
+            while start.elapsed() < std::time::Duration::from_millis(800) && super::alive(gen) {
+                while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            DestroyWindow(hwnd);
+        }
+    }
+
+    fn caret_or_cursor() -> POINT {
+        unsafe {
+            let mut info: windows_sys::Win32::UI::WindowsAndMessaging::GUITHREADINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<windows_sys::Win32::UI::WindowsAndMessaging::GUITHREADINFO>() as u32;
+            if windows_sys::Win32::UI::WindowsAndMessaging::GetGUIThreadInfo(0, &mut info) != 0 && !info.hwndCaret.is_null() {
+                let r = info.rcCaret;
+                if r.right > r.left || r.bottom > r.top {
+                    let mut pt = POINT { x: r.left, y: r.bottom };
+                    if windows_sys::Win32::Graphics::Gdi::ClientToScreen(info.hwndCaret, &mut pt) != 0 {
+                        return pt;
+                    }
+                }
+            }
+            let mut pt = POINT { x: 80, y: 80 };
+            GetCursorPos(&mut pt);
+            pt
+        }
     }
 
     pub fn paint(gen: u64, text: &str) {

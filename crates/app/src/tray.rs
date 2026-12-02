@@ -274,6 +274,11 @@ mod win {
     const LOGO_TIMER: usize = 1;
     const LOGO_POLL_MS: u32 = 2000;
 
+    #[link(name = "wtsapi32")]
+    extern "system" {
+        fn WTSRegisterSessionNotification(hwnd: HWND, flags: u32) -> i32;
+    }
+
     struct TrayState {
         handler: fn(TrayCmd),
         hicon: windows_sys::Win32::UI::WindowsAndMessaging::HICON,
@@ -427,11 +432,9 @@ mod win {
             AppendMenuW(menu, MF_STRING, ID_QUIT, quit.as_ptr());
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
-            SetWindowPos(hwnd, HWND_TOPMOST, pt.x, pt.y, 1, 1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             SetForegroundWindow(hwnd);
             let picked = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, std::ptr::null());
             PostMessageW(hwnd, WM_NULL, 0, 0);
-            ShowWindow(hwnd, SW_HIDE);
             DestroyMenu(menu);
             match picked {
                 x if x == ID_SHOW as i32 => send_cmd(hwnd, TrayCmd::Show),
@@ -459,9 +462,23 @@ mod win {
             return 0;
         }
         match msg {
+            689 => {
+                if wparam == 7 {
+                    crate::session::clear();
+                }
+                0
+            }
+            536 => {
+                if wparam == 4 {
+                    crate::session::clear();
+                }
+                0
+            }
             CALLBACK => {
                 let event = lparam as u32;
-                if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK || event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
+                if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
+                    popup_menu(hwnd);
+                } else if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
                     send_cmd(hwnd, TrayCmd::Show);
                 }
                 0
@@ -544,6 +561,7 @@ mod win {
                 ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, std::ptr::null_mut());
             }
             SetTimer(hwnd, LOGO_TIMER, LOGO_POLL_MS, None);
+            let _ = WTSRegisterSessionNotification(hwnd, 0);
             let data = nid(hwnd, hicon);
             let mut added = false;
             for _ in 0..8 {

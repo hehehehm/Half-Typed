@@ -396,12 +396,11 @@ impl App {
         let state = self.vault.state_text();
         if self.vault.is_unlocked() {
             let n = self.vault.entry_count().unwrap_or(0);
-            let mins = self.cfg.vault_idle_minutes;
             theme::card(ui, pal, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("Сейф открыт").size(18.0).strong().color(pal.ink));
-                        ui.label(egui::RichText::new(format!("{n} записей · автоблокировка через {mins} мин бездействия")).size(13.0).color(pal.mutd));
+                        ui.label(egui::RichText::new(format!("{n} записей · открыт, пока Windows не заблокирован")).size(13.0).color(pal.mutd));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::secondary(ui, pal, "Запереть").clicked() {
@@ -409,6 +408,27 @@ impl App {
                         }
                     });
                 });
+            });
+            ui.add_space(10.0);
+            theme::card(ui, pal, |ui| {
+                ui.label(egui::RichText::new("Короткий PIN").size(15.0).strong().color(pal.ink));
+                ui.label(egui::RichText::new("Хранится только на этом компьютере. После блокировки Windows или сна им можно открыть сейф. Пять ошибок — снова мастер-пароль.").size(12.0).color(pal.mutd));
+                ui.add_space(6.0);
+                theme::field(ui, pal, &mut self.vault.pin_draft, "4–8 цифр", true);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if theme::secondary(ui, pal, "Запомнить PIN").clicked() {
+                        let pin = self.vault.pin_draft.clone();
+                        let _ = self.vault.save_pin(&pin);
+                    }
+                    if crate::session::pin_path().is_file() && theme::link(ui, pal, "Убрать PIN").clicked() {
+                        self.vault.clear_pin();
+                    }
+                });
+                if !self.vault.msg.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
+                }
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -775,6 +795,15 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        self.vault.adopt_session();
+        if self.v5.popup_recover {
+            if theme::link(ui, pal, "Назад").clicked() {
+                self.v5.popup_recover = false;
+                return;
+            }
+            self.vault_recover_unlock(ui, pal);
+            return;
+        }
         if !self.vault.path.exists() {
             ui.label(egui::RichText::new("Сейф ещё не создан").size(18.0).strong().color(pal.ink));
             ui.add_space(8.0);
@@ -803,9 +832,19 @@ impl App {
                 ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
             }
             ui.add_space(6.0);
+            if self.vault.pin_ready() {
+                ui.add_space(8.0);
+                theme::field(ui, pal, &mut self.vault.pin_draft, "PIN", true);
+                ui.add_space(6.0);
+                if theme::secondary(ui, pal, "Открыть PIN").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) && !self.vault.pin_draft.is_empty()) {
+                    let pin = self.vault.pin_draft.clone();
+                    let _ = self.vault.unlock_pin(&pin);
+                    self.vault.pin_draft.clear();
+                }
+            }
             if theme::link(ui, pal, "Открыть ключом восстановления").clicked() {
-                crate::platform::spawn_settings_gui_vault();
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                self.v5.popup_recover = true;
+                self.v5.recovery.recover_step = 0;
             }
             return;
         }
@@ -868,6 +907,7 @@ impl App {
         let mut group: Option<u8> = None;
         let mut clicked: Option<usize> = None;
         if let Some(v) = self.vault.unlocked_vault() {
+            let list = egui::ScrollArea::vertical().id_salt("vault-popup-list").max_height(208.0).auto_shrink([false, true]).show(ui, |ui| {
             for (n, row) in rows.iter().enumerate() {
                 let (rank, title, sub) = match row {
                     Row::Login(r, i) => {
@@ -903,7 +943,12 @@ impl App {
                 if resp.clicked() {
                     clicked = Some(n);
                 }
+                if selected {
+                    ui.scroll_to_rect(resp.rect, Some(egui::Align::Center));
+                }
             }
+            });
+            let _ = list;
         }
         if let Some(n) = clicked {
             self.v5.popup_sel = n;

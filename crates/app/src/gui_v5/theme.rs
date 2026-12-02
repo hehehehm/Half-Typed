@@ -212,6 +212,7 @@ pub fn field(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secret: 
         .frame(false);
     let r = egui::Frame::none()
         .fill(pal.muted_bg)
+        .stroke(Stroke::new(1.0, pal.line))
         .rounding(Rounding::same(BTN_R))
         .inner_margin(Margin::symmetric(10.0, 4.0))
         .show(ui, |ui| ui.add_sized(Vec2::new(ui.available_width(), ROW - 8.0), te))

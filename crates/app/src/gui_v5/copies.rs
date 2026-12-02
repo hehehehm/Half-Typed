@@ -422,6 +422,24 @@ pub struct FileUpdate {
     pub cloud: Option<Result<(), String>>,
 }
 
+pub fn update_slot(cfg: &Config, kind: SlotKind) -> Result<(), String> {
+    let src = local_vault_path();
+    if !src.exists() {
+        return Err("сейф ещё не создан".into());
+    }
+    if kind == SlotKind::Local {
+        return Ok(());
+    }
+    let folder = match kind {
+        SlotKind::External => cfg.vault_copy_external.as_ref(),
+        SlotKind::Cloud => cfg.vault_copy_cloud.as_ref(),
+        SlotKind::Local => None,
+    };
+    let Some(folder) = folder else { return Err("папка не задана".into()) };
+    let dest = if folder.ends_with(COPY_NAME) { folder.clone() } else { slot_file(folder) };
+    copy_blob(&src, &dest)
+}
+
 pub fn update_files(cfg: &Config) -> FileUpdate {
     let src = local_vault_path();
     if !src.exists() {

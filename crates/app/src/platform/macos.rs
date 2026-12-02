@@ -1045,6 +1045,9 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 if st.pending.iter().any(|c| matches!(c, Command::Replace(_))) {
                     cmds.retain(|c| !matches!(c, Command::SwitchLayout(_)));
                 }
+                if let Some(lang) = st.ctl.take_badge() {
+                    crate::overlay::show_layout(lang.code());
+                }
                 cmds
             })
             .unwrap_or_default();

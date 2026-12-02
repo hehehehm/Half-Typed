@@ -1904,10 +1904,10 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         if vault_popup {
             platform::prepare_popup_anchor();
             let anchor = platform::read_fill_anchor();
-            let (x, y) = platform::popup_pos(&anchor, 460.0, 520.0);
+            let (x, y) = platform::popup_pos(&anchor, 440.0, 360.0);
             vp = egui::ViewportBuilder::default()
                 .with_title(POPUP_TITLE)
-                .with_inner_size([460.0, 520.0])
+                .with_inner_size([440.0, 360.0])
                 .with_min_inner_size([380.0, 220.0])
                 .with_position([x, y])
                 .with_decorations(false)

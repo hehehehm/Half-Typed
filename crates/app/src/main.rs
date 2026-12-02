@@ -23,6 +23,7 @@ mod overlay;
 mod platform;
 mod recent;
 mod selection;
+mod session;
 mod tray;
 mod ui_style;
 mod trial;

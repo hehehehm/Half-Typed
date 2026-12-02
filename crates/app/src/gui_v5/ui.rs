@@ -20,7 +20,13 @@ impl App {
             st::apply(ctx, !self.cfg.light_theme, theme::ACC);
             let pal = Palette::new(self.cfg.light_theme);
             let content_h = egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(12.0)))
+                .frame(
+                    egui::Frame::none()
+                        .fill(pal.bg)
+                        .stroke(Stroke::new(1.0, pal.line))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::same(12.0)),
+                )
                 .show(ctx, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .auto_shrink([false, true])
@@ -39,7 +45,13 @@ impl App {
             st::apply(ctx, !self.cfg.light_theme, theme::ACC);
             let pal = Palette::new(self.cfg.light_theme);
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(16.0)))
+                .frame(
+                    egui::Frame::none()
+                        .fill(pal.bg)
+                        .stroke(Stroke::new(1.0, pal.line))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::same(14.0)),
+                )
                 .show(ctx, |ui| {
                     self.paint_tray_panel(ui, pal, focus);
                 });
@@ -101,7 +113,7 @@ impl App {
         ui.add_space(4.0);
         ui.label(egui::RichText::new("Typed").size(20.0).strong().color(pal.ink));
         ui.add_space(12.0);
-        let items = [(Tab::Home, "Дом"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки")];
+        let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки")];
         let mut go = None;
         for (tab, label) in items {
             if nav_item(ui, pal, label, self.tab == tab, None) {
@@ -639,12 +651,11 @@ impl App {
     fn vault_copies(&mut self, ui: &mut egui::Ui, pal: Palette) {
         if self.vault.is_unlocked() {
             let n = self.vault.entry_count().unwrap_or(0);
-            let mins = self.cfg.vault_idle_minutes;
             theme::card(ui, pal, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("Сейф открыт").size(18.0).strong().color(pal.ink));
-                        ui.label(egui::RichText::new(format!("{n} записей · автоблокировка через {mins} мин бездействия")).size(13.0).color(pal.mutd));
+                        ui.label(egui::RichText::new(format!("{n} записей · открыт, пока Windows не заблокирован")).size(13.0).color(pal.mutd));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::secondary(ui, pal, "Запереть").clicked() {
@@ -688,6 +699,17 @@ impl App {
                 if !s.detail.is_empty() && s.detail != "Указать папку" {
                     ui.label(egui::RichText::new(&s.detail).size(12.0).color(pal.mutd));
                 }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if theme::link(ui, pal, "Обновить").clicked() {
+                        self.v5.copy_note = match copies::update_slot(&self.cfg, s.kind) {
+                            Ok(()) => String::new(),
+                            Err(e) => format!("{}: {e}", s.title()),
+                        };
+                        self.cfg.vault_copies_synced_unix = Some(copies::now_unix());
+                        self.save();
+                    }
+                });
                 if s.kind != SlotKind::Local {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -752,7 +774,7 @@ impl App {
         });
         ui.add_space(10.0);
         theme::card(ui, pal, |ui| {
-            ui.label(egui::RichText::new("Та же пометка в панели трея и на Доме. Значок трея не меняется, уведомления не показываются.").size(13.0).color(pal.ink));
+            ui.label(egui::RichText::new("Та же пометка в панели трея и на Главной. Значок трея не меняется, уведомления не показываются.").size(13.0).color(pal.ink));
             ui.add_space(8.0);
             egui::Frame::none()
                 .stroke(Stroke::new(1.0, pal.line))
@@ -948,7 +970,7 @@ impl App {
         self.v5.vault_pane = VaultPane::Main;
     }
 
-    fn vault_recover_unlock(&mut self, ui: &mut egui::Ui, pal: Palette) {
+    pub(super) fn vault_recover_unlock(&mut self, ui: &mut egui::Ui, pal: Palette) {
         theme::card(ui, pal, |ui| {
             if self.v5.recovery.recover_step == 0 {
                 ui.label(egui::RichText::new("Шаг 1 из 2 · Ключ").size(16.0).strong().color(pal.ink));
@@ -1388,18 +1410,17 @@ impl App {
     }
 
     fn place_vault_popup(&mut self, ctx: &egui::Context, content_h: f32) {
-        if self.v5.popup_ticks > 8 {
-            return;
-        }
         self.v5.popup_ticks = self.v5.popup_ticks.saturating_add(1);
-        let anchor = crate::platform::read_fill_anchor();
-        let h = content_h.clamp(240.0, 680.0);
-        let w = 460.0;
-        let (x, y) = crate::platform::popup_pos(&anchor, w, h);
+        let h = content_h.clamp(160.0, 520.0);
+        let w = 440.0;
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w, h)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if self.v5.popup_ticks <= 4 {
+            let anchor = crate::platform::read_fill_anchor();
+            let (x, y) = crate::platform::popup_pos(&anchor, w, h);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     fn run_copy_update(&mut self) {

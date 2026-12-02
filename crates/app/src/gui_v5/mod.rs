@@ -136,6 +136,7 @@ pub struct Ui5 {
     pub popup_sel: usize,
     pub popup_ticks: u8,
     pub search_focus: bool,
+    pub popup_recover: bool,
     pub copy_note: String,
     pub altgr_note: Option<String>,
 }
@@ -158,6 +159,7 @@ impl Default for Ui5 {
             popup_sel: 0,
             popup_ticks: 0,
             search_focus: true,
+            popup_recover: false,
             copy_note: String::new(),
             altgr_note: None,
         }

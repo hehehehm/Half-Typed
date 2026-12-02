@@ -57,6 +57,9 @@ pub struct VaultUi {
     pub(crate) confirm_delete: Option<(bool, usize)>,
     last_activity: Instant,
     fill_result: Arc<Mutex<Option<String>>>,
+    session_checked: bool,
+    session_held: bool,
+    pub pin_draft: String,
 }
 
 fn wipe(s: &mut String) {
@@ -76,6 +79,99 @@ impl VaultUi {
             confirm_delete: None,
             last_activity: Instant::now(),
             fill_result: Arc::new(Mutex::new(None)),
+            session_checked: false,
+            session_held: false,
+            pin_draft: String::new(),
+        }
+    }
+
+    pub fn adopt_session(&mut self) {
+        if self.session_checked || self.vault.is_some() {
+            return;
+        }
+        self.session_checked = true;
+        if let Some(k) = crate::session::load() {
+            if let Ok(v) = Vault::open_with_key(&self.path, k) {
+                self.vault = Some(v);
+                self.session_held = true;
+                self.msg.clear();
+            }
+        }
+    }
+
+    pub fn watch_session(&mut self) {
+        if self.session_held && self.vault.is_some() && !crate::session::present() {
+            self.vault = None;
+            self.session_held = false;
+            self.edit = Edit::None;
+            self.reveal = None;
+            self.msg.clear();
+        }
+    }
+
+    pub fn pin_ready(&self) -> bool {
+        crate::session::pin_path().is_file() && crate::session::pin_tries() < 5
+    }
+
+    pub fn save_pin(&mut self, pin: &str) -> bool {
+        let digits = pin.chars().filter(|c| c.is_ascii_digit()).count();
+        if !(4..=8).contains(&digits) {
+            self.msg = "PIN — от 4 до 8 цифр.".into();
+            return false;
+        }
+        let Some(v) = &self.vault else { return false };
+        match Vault::wrap_with_pin(pin, &v.key_bytes()) {
+            Ok(blob) => {
+                let p = crate::session::pin_path();
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                if std::fs::write(p, blob).is_ok() {
+                    crate::session::pin_reset();
+                    self.msg.clear();
+                    self.pin_draft.clear();
+                    true
+                } else {
+                    self.msg = "Не удалось сохранить PIN.".into();
+                    false
+                }
+            }
+            Err(_) => {
+                self.msg = "Не удалось сохранить PIN.".into();
+                false
+            }
+        }
+    }
+
+    pub fn clear_pin(&mut self) {
+        let _ = std::fs::remove_file(crate::session::pin_path());
+        crate::session::pin_reset();
+    }
+
+    pub fn unlock_pin(&mut self, pin: &str) -> bool {
+        let Ok(blob) = std::fs::read(crate::session::pin_path()) else { return false };
+        match Vault::unwrap_with_pin(pin, &blob) {
+            Ok(key) => match Vault::open_with_key(&self.path, key) {
+                Ok(v) => {
+                    self.set_unlocked(v);
+                    crate::session::pin_reset();
+                    true
+                }
+                Err(_) => {
+                    crate::session::pin_fail();
+                    self.msg = "PIN не подошёл.".into();
+                    false
+                }
+            },
+            Err(_) => {
+                crate::session::pin_fail();
+                self.msg = if crate::session::pin_tries() >= 5 {
+                    "Слишком много попыток. Нужен мастер-пароль.".into()
+                } else {
+                    "PIN не подошёл.".into()
+                };
+                false
+            }
         }
     }
 
@@ -126,6 +222,9 @@ impl VaultUi {
     }
 
     pub fn set_unlocked(&mut self, v: Vault) {
+        crate::session::store(&v.key_bytes());
+        self.session_held = true;
+        self.session_checked = true;
         self.vault = Some(v);
         self.msg.clear();
         self.last_activity = Instant::now();
@@ -135,6 +234,7 @@ impl VaultUi {
         if let Some(v) = self.vault.as_mut() {
             if v.change_password(password).is_ok() {
                 let _ = v.save(&self.path);
+                crate::session::store(&v.key_bytes());
             }
         }
     }
@@ -167,6 +267,8 @@ impl VaultUi {
         self.edit = Edit::None;
         self.reveal = None;
         self.confirm_delete = None;
+        self.session_held = false;
+        crate::session::clear();
         wipe(&mut self.pw1);
         wipe(&mut self.pw2);
     }
@@ -176,11 +278,9 @@ impl VaultUi {
         if active {
             self.last_activity = Instant::now();
         }
-        let limit = Duration::from_secs(60 * idle_minutes.clamp(1, 120) as u64);
-        if self.vault.is_some() && self.last_activity.elapsed() > limit {
-            self.lock();
-            self.msg = "Сейф заблокирован после бездействия.".into();
-        }
+        let _ = idle_minutes;
+        self.adopt_session();
+        self.watch_session();
         if let Some(r) = self.fill_result.lock().ok().and_then(|mut g| g.take()) {
             self.msg = r;
         }

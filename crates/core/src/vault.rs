@@ -225,6 +225,69 @@ impl Vault {
         Self::decrypt(&std::fs::read(path)?, password)
     }
 
+    pub fn key_bytes(&self) -> [u8; 32] {
+        *self.key
+    }
+
+    pub fn open_with_key(path: &Path, key: [u8; 32]) -> Result<Vault, VaultError> {
+        let bytes = std::fs::read(path)?;
+        if bytes.len() < HEADER_LEN + 16 || &bytes[..4] != MAGIC {
+            return Err(VaultError::Format("header"));
+        }
+        let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let kdf = KdfParams { m_kib: u(4), t: u(8), p: u(12) };
+        let mut salt = [0u8; SALT_LEN];
+        salt.copy_from_slice(&bytes[16..16 + SALT_LEN]);
+        let nonce = &bytes[16 + SALT_LEN..HEADER_LEN];
+        let key = Zeroizing::new(key);
+        let cipher = XChaCha20Poly1305::new(key.as_ref().into());
+        let plain = Zeroizing::new(
+            cipher
+                .decrypt(XNonce::from_slice(nonce), Payload { msg: &bytes[HEADER_LEN..], aad: &bytes[..HEADER_LEN] })
+                .map_err(|_| VaultError::BadPasswordOrCorrupt)?,
+        );
+        let data: VaultData = serde_json::from_slice(&plain).map_err(|_| VaultError::Format("payload"))?;
+        Ok(Vault { key, salt, kdf, data })
+    }
+
+    pub fn wrap_with_pin(pin: &str, key: &[u8; 32]) -> Result<Vec<u8>, VaultError> {
+        let mut salt = [0u8; SALT_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        let mut nonce = [0u8; NONCE_LEN];
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let kek = derive_key(pin, &salt, FAST_RECOVERY_KDF)?;
+        let cipher = XChaCha20Poly1305::new(kek.as_ref().into());
+        let ct = cipher
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: key, aad: b"LKP1" })
+            .map_err(|_| VaultError::Format("pin"))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"LKP1");
+        out.extend_from_slice(&salt);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+
+    pub fn unwrap_with_pin(pin: &str, blob: &[u8]) -> Result<[u8; 32], VaultError> {
+        if blob.len() < 4 + SALT_LEN + NONCE_LEN + 16 || &blob[..4] != b"LKP1" {
+            return Err(VaultError::Format("pin"));
+        }
+        let salt = &blob[4..4 + SALT_LEN];
+        let nonce = &blob[4 + SALT_LEN..4 + SALT_LEN + NONCE_LEN];
+        let ct = &blob[4 + SALT_LEN + NONCE_LEN..];
+        let kek = derive_key(pin, salt, FAST_RECOVERY_KDF)?;
+        let cipher = XChaCha20Poly1305::new(kek.as_ref().into());
+        let plain = cipher
+            .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad: b"LKP1" })
+            .map_err(|_| VaultError::BadPasswordOrCorrupt)?;
+        if plain.len() != 32 {
+            return Err(VaultError::Format("pin"));
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&plain);
+        Ok(key)
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), VaultError> {
         let bytes = self.encrypt()?;
         if let Some(d) = path.parent() {

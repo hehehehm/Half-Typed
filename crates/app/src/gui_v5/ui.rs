@@ -16,15 +16,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
         self.pull_corrections();
-        self.poll_delivery();
         if self.vault_popup {
             st::apply(ctx, !self.cfg.light_theme, theme::ACC);
             let pal = Palette::new(self.cfg.light_theme);
-            egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(Color32::TRANSPARENT).inner_margin(Margin::same(8.0)))
+            let content_h = egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(12.0)))
                 .show(ctx, |ui| {
-                    self.vault_popup_v5(ui, pal, focus);
-                });
+                    let scroll = egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .max_height(640.0)
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width().max(420.0));
+                            self.vault_popup_v5(ui, pal, focus);
+                        });
+                    scroll.content_size.y + 28.0
+                })
+                .inner;
+            self.place_vault_popup(ctx, content_h);
             return;
         }
         if self.panel_only {
@@ -651,7 +659,7 @@ impl App {
         let slots = copies::inspect(&self.cfg);
         theme::card(ui, pal, |ui| {
             ui.label(egui::RichText::new("Копии в трёх местах").size(18.0).strong().color(pal.ink));
-            ui.label(egui::RichText::new("Локальный файл, вторая папка и облако. Обновление только этой кнопкой. По почте и в Telegram уходит уже зашифрованный файл.").size(13.0).color(pal.mutd));
+            ui.label(egui::RichText::new("Локальный файл, вторая папка и облачная папка на этом компьютере. Обновление только этой кнопкой.").size(13.0).color(pal.mutd));
             if let Some(reason) = copies::stale_reason(&slots) {
                 ui.add_space(8.0);
                 theme::stale_banner(ui, pal, &reason);
@@ -722,44 +730,7 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            ui.separator();
-            ui.label(egui::RichText::new("Облако: папка синхронизации").size(14.0).strong().color(pal.ink));
-            ui.label(egui::RichText::new("Папка выше — каталог Dropbox, Диска или другого клиента. Ниже можно дополнительно отправить тот же зашифрованный файл.").size(12.0).color(pal.mutd));
-            theme::caption(ui, pal, "Почта, кому");
-            let mut changed = false;
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_mail_to, "name@example.com", false).changed();
-            theme::caption(ui, pal, "От кого");
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_mail_from, "если пусто — логин SMTP", false).changed();
-            theme::caption(ui, pal, "Сервер SMTP");
-            ui.horizontal(|ui| {
-                let port_w = 88.0;
-                let host_w = (ui.available_width() - port_w - 8.0).max(120.0);
-                ui.allocate_ui_with_layout(Vec2::new(host_w, theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    changed |= theme::field(ui, pal, &mut self.cfg.vault_smtp_host, "smtp.example.com", false).changed();
-                });
-                ui.allocate_ui_with_layout(Vec2::new(port_w, theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    changed |= ui.add(egui::DragValue::new(&mut self.cfg.vault_smtp_port).range(1..=65535)).changed();
-                });
-            });
-            theme::caption(ui, pal, "Логин SMTP");
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_smtp_user, "", false).changed();
-            theme::caption(ui, pal, "Пароль SMTP");
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_smtp_pass, "", true).changed();
-            if let Some(ts) = self.cfg.vault_copy_mail_unix {
-                ui.label(egui::RichText::new(format!("Письмо отправлено {}", copies::format_local(ts))).size(12.0).color(pal.ok));
-            }
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new("Telegram").size(14.0).strong().color(pal.ink));
-            theme::caption(ui, pal, "Токен бота");
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_tg_token, "", true).changed();
-            theme::caption(ui, pal, "Chat id");
-            changed |= theme::field(ui, pal, &mut self.cfg.vault_tg_chat, "", false).changed();
-            if let Some(ts) = self.cfg.vault_copy_tg_unix {
-                ui.label(egui::RichText::new(format!("Файл отправлен {}", copies::format_local(ts))).size(12.0).color(pal.ok));
-            }
-            if changed {
-                self.save();
-            }
+            ui.label(egui::RichText::new("Облачная папка — каталог, который синхронизирует клиент на этом компьютере. Typed только копирует файл в папку.").size(12.0).color(pal.mutd));
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
@@ -1416,34 +1387,19 @@ impl App {
         }
     }
 
-    fn poll_delivery(&mut self) {
-        let done = self.v5.delivery_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        if done.is_none() {
+    fn place_vault_popup(&mut self, ctx: &egui::Context, content_h: f32) {
+        if self.v5.popup_ticks > 8 {
             return;
         }
-        self.v5.delivery_rx = None;
-        let Some(d) = done else { return };
-        let mut notes: Vec<String> = self
-            .v5
-            .copy_note
-            .split(" · ")
-            .filter(|p| p.starts_with("Вторая папка") || p.starts_with("Облачная папка"))
-            .map(|s| s.to_string())
-            .collect();
-        if let Some(r) = d.mail {
-            match r {
-                Ok(()) => self.cfg.vault_copy_mail_unix = Some(copies::now_unix()),
-                Err(e) => notes.push(format!("Почта: {e}")),
-            }
-        }
-        if let Some(r) = d.telegram {
-            match r {
-                Ok(()) => self.cfg.vault_copy_tg_unix = Some(copies::now_unix()),
-                Err(e) => notes.push(format!("Telegram: {e}")),
-            }
-        }
-        self.v5.copy_note = notes.join(" · ");
-        self.save();
+        self.v5.popup_ticks = self.v5.popup_ticks.saturating_add(1);
+        let anchor = crate::platform::read_fill_anchor();
+        let h = content_h.clamp(240.0, 680.0);
+        let w = 460.0;
+        let (x, y) = crate::platform::popup_pos(&anchor, w, h);
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w, h)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     fn run_copy_update(&mut self) {
@@ -1457,17 +1413,6 @@ impl App {
         }
         self.cfg.vault_copies_synced_unix = Some(copies::now_unix());
         self.v5.copies_dismissed = false;
-        if copies::mail_ready(&self.cfg) || copies::tg_ready(&self.cfg) {
-            let cfg = self.cfg.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(copies::deliver_remote(&cfg));
-            });
-            self.v5.delivery_rx = Some(rx);
-            if notes.is_empty() {
-                notes.push("Отправляю зашифрованный файл…".into());
-            }
-        }
         self.v5.copy_note = notes.join(" · ");
         self.save();
     }

@@ -1623,6 +1623,10 @@ fn lang_name(l: Lang) -> &'static str {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        v5::Palette::new(self.cfg.light_theme).bg.to_normalized_gamma_f32()
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.on_exit_impl();
     }
@@ -1898,12 +1902,18 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
                 .with_resizable(false);
         }
         if vault_popup {
+            platform::prepare_popup_anchor();
+            let anchor = platform::read_fill_anchor();
+            let (x, y) = platform::popup_pos(&anchor, 460.0, 520.0);
             vp = egui::ViewportBuilder::default()
                 .with_title(POPUP_TITLE)
-                .with_inner_size([360.0, 480.0])
+                .with_inner_size([460.0, 520.0])
+                .with_min_inner_size([380.0, 220.0])
+                .with_position([x, y])
                 .with_decorations(false)
                 .with_always_on_top()
-                .with_resizable(false);
+                .with_active(true)
+                .with_resizable(true);
         }
         #[cfg(not(target_os = "macos"))]
         {

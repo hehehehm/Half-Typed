@@ -195,37 +195,21 @@ impl VaultUi {
         }
     }
 
-    pub(crate) fn fill(&mut self, ctx: &egui::Context, target: Option<String>, text: Zeroizing<String>) {
+    pub(crate) fn fill(&mut self, _ctx: &egui::Context, text: Zeroizing<String>, popup: bool) -> bool {
         if text.is_empty() {
             self.msg = "Поле пустое — нечего подставлять.".into();
-            return;
+            return false;
         }
-        crate::gui::hide_window(ctx);
-        self.msg = "Подставляю…".into();
-        let out = self.fill_result.clone();
-        let ctx2 = ctx.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(700));
-            let (app, _) = platform::probe();
-            let res = match app {
-                None => "Не удалось определить активное окно — ничего не набрано.".to_string(),
-                Some(a) if crate::gui::is_self(&a) => {
-                    "Активно окно Typed — ничего не набрано. Переключитесь в нужное поле.".into()
-                }
-                Some(a) if target.as_deref().is_some_and(|t| t != a) => {
-                    "Фокус не в том приложении — ничего не набрано.".into()
-                }
-                Some(_) => match platform::type_text(&text) {
-                    Ok(()) => "Подставлено в активное окно.".into(),
-                    Err(e) => format!("Не удалось подставить: {e}"),
-                },
-            };
-            drop(text);
-            if let Ok(mut g) = out.lock() {
-                *g = Some(res);
+        match platform::type_into_previous(&text, popup) {
+            Ok(()) => {
+                self.msg.clear();
+                true
             }
-            ctx2.request_repaint();
-        });
+            Err(e) => {
+                self.msg = e;
+                false
+            }
+        }
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, focus_app: Option<String>, idle_minutes: &mut u32) -> bool {
@@ -429,16 +413,16 @@ impl VaultUi {
                 "show" => self.reveal = Some(i),
                 "hide" => self.reveal = None,
                 "both" => {
-                    let t = Zeroizing::new(format!("{}	{}", l.username, l.password));
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let t = Zeroizing::new(format!("{}\t{}", l.username, l.password));
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "pass" => {
                     let t = Zeroizing::new(l.password.clone());
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "user" => {
                     let t = Zeroizing::new(l.username.clone());
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "edit" => self.edit = Edit::Login(Some(i), l.clone()),
                 "del" => self.confirm_delete = Some((true, i)),
@@ -514,7 +498,7 @@ impl VaultUi {
                 _ => None,
             };
             if let Some(t) = text {
-                self.fill(&ctx, focus_app.clone(), Zeroizing::new(t));
+                let _ = self.fill(&ctx, Zeroizing::new(t), false);
             }
         }
 

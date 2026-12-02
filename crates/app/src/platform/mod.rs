@@ -11,7 +11,7 @@ pub mod win_admin;
 #[cfg(target_os = "windows")]
 mod win_secure;
 #[cfg(target_os = "windows")]
-pub use windows::{acquire_gui_mutex, ensure_daemon_running, probe, raise_settings_window, run, stop_daemon, type_text, window_title};
+pub use windows::{acquire_gui_mutex, capture_fill_anchor, ensure_daemon_running, probe, raise_settings_window, run, stop_daemon, type_text, window_title};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -128,6 +128,119 @@ pub fn place_for(app: Option<&str>) -> Place {
     let title = window_title();
     let domain = read_browser_domain(app).or_else(|| domain_from_title(app, title.as_deref()));
     Place { title, domain }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FillAnchor {
+    pub hwnd: isize,
+    pub x: i32,
+    pub y: i32,
+    pub scale: f32,
+    pub near: bool,
+    pub work: [i32; 4],
+}
+
+impl Default for FillAnchor {
+    fn default() -> Self {
+        Self { hwnd: 0, x: 0, y: 0, scale: 1.0, near: false, work: [0, 0, 1920, 1080] }
+    }
+}
+
+fn anchor_path() -> std::path::PathBuf {
+    layout_keeper_core::Config::default_path().with_file_name("fill-target")
+}
+
+pub fn read_fill_anchor() -> FillAnchor {
+    let Ok(s) = std::fs::read_to_string(anchor_path()) else { return FillAnchor::default() };
+    let mut n = s.split_whitespace();
+    let hwnd = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let x = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let y = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let scale_i: i32 = n.next().and_then(|v| v.parse().ok()).unwrap_or(1000);
+    let near = n.next().is_some_and(|v| v == "1");
+    let wl = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let wt = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let wr = n.next().and_then(|v| v.parse().ok()).unwrap_or(1920);
+    let wb = n.next().and_then(|v| v.parse().ok()).unwrap_or(1080);
+    let scale = if scale_i > 0 { scale_i as f32 / 1000.0 } else { 1.0 };
+    FillAnchor { hwnd, x, y, scale, near, work: [wl, wt, wr, wb] }
+}
+
+pub fn write_fill_anchor(a: &FillAnchor) {
+    let p = anchor_path();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let scale_i = (a.scale * 1000.0).round() as i32;
+    let body = format!(
+        "{} {} {} {} {} {} {} {} {}\n",
+        a.hwnd, a.x, a.y, scale_i, if a.near { 1 } else { 0 }, a.work[0], a.work[1], a.work[2], a.work[3]
+    );
+    let _ = std::fs::write(p, body);
+}
+
+pub fn popup_pos(a: &FillAnchor, w: f32, h: f32) -> (f32, f32) {
+    let scale = if a.scale > 0.5 { a.scale } else { 1.0 };
+    let l = |p: i32| p as f32 / scale;
+    let wl = l(a.work[0]);
+    let wt = l(a.work[1]);
+    let wr = l(a.work[2]).max(wl + w);
+    let wb = l(a.work[3]).max(wt + h);
+    let (mut x, mut y) = if a.near {
+        (l(a.x) + 8.0, l(a.y) + 12.0)
+    } else {
+        (wl + (wr - wl - w) / 2.0, wt + (wb - wt - h) / 2.0)
+    };
+    if x + w > wr - 8.0 {
+        x = wr - w - 8.0;
+    }
+    if y + h > wb - 8.0 {
+        y = wb - h - 8.0;
+    }
+    if x < wl + 4.0 {
+        x = wl + 4.0;
+    }
+    if y < wt + 4.0 {
+        y = wt + 4.0;
+    }
+    (x, y)
+}
+
+pub fn anchor_is_fresh() -> bool {
+    std::fs::metadata(anchor_path())
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|d| d.as_secs() < 4)
+}
+
+pub fn prepare_popup_anchor() {
+    #[cfg(windows)]
+    {
+        if !anchor_is_fresh() {
+            capture_fill_anchor();
+        }
+    }
+}
+
+pub fn type_into_previous(text: &str, from_popup: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::type_into_previous(text, from_popup)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = from_popup;
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let (app, _) = probe();
+        if let Some(a) = app.as_deref() {
+            let name = a.rsplit(['/', '\\']).next().unwrap_or(a).to_lowercase();
+            if name == "typed" || name == "typed.exe" || name.contains("layout-keeper") || name.contains("layoutkeeper") {
+                return Err("Окно Typed всё ещё активно. Перейдите в поле и повторите.".into());
+            }
+        }
+        type_text(text)
+    }
 }
 
 fn read_browser_domain(app: Option<&str>) -> Option<String> {

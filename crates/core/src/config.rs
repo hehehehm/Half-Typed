@@ -382,26 +382,6 @@ pub struct Config {
     #[serde(default)]
     pub vault_copy_cloud: Option<std::path::PathBuf>,
     #[serde(default)]
-    pub vault_mail_to: String,
-    #[serde(default)]
-    pub vault_mail_from: String,
-    #[serde(default)]
-    pub vault_smtp_host: String,
-    #[serde(default = "default_smtp_port")]
-    pub vault_smtp_port: u16,
-    #[serde(default)]
-    pub vault_smtp_user: String,
-    #[serde(default)]
-    pub vault_smtp_pass: String,
-    #[serde(default)]
-    pub vault_tg_token: String,
-    #[serde(default)]
-    pub vault_tg_chat: String,
-    #[serde(default)]
-    pub vault_copy_mail_unix: Option<u64>,
-    #[serde(default)]
-    pub vault_copy_tg_unix: Option<u64>,
-    #[serde(default)]
     pub vault_copies_synced_unix: Option<u64>,
     #[serde(default)]
     pub copies_stale_dismissed_unix: Option<u64>,
@@ -450,16 +430,6 @@ impl Default for Config {
             boldness: Boldness::default(),
             vault_copy_external: None,
             vault_copy_cloud: None,
-            vault_mail_to: String::new(),
-            vault_mail_from: String::new(),
-            vault_smtp_host: String::new(),
-            vault_smtp_port: default_smtp_port(),
-            vault_smtp_user: String::new(),
-            vault_smtp_pass: String::new(),
-            vault_tg_token: String::new(),
-            vault_tg_chat: String::new(),
-            vault_copy_mail_unix: None,
-            vault_copy_tg_unix: None,
             vault_copies_synced_unix: None,
             copies_stale_dismissed_unix: None,
             copies_stale_dismissed_hash: None,
@@ -482,10 +452,6 @@ fn default_undo_key() -> Hotkey {
 
 fn default_true() -> bool {
     true
-}
-
-fn default_smtp_port() -> u16 {
-    465
 }
 
 fn default_summon_hotkey() -> Hotkey {

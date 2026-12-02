@@ -510,6 +510,11 @@ impl App {
                     }
                 });
             });
+            ui.label(egui::RichText::new("Кнопки печатают в окно, которое было активно перед Typed.").size(12.0).color(pal.mutd));
+            if !self.vault.msg.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
+            }
             ui.add_space(6.0);
             let mut action: Option<(usize, &'static str)> = None;
             if let Some(v) = self.vault.unlocked_vault() {
@@ -563,9 +568,9 @@ impl App {
                 match a {
                     "show" => self.vault.reveal = Some(i),
                     "hide" => self.vault.reveal = None,
-                    "both" => self.vault.fill(&ctx, app.clone(), Zeroizing::new(format!("{}\t{}", l.username, l.password))),
-                    "pass" => self.vault.fill(&ctx, app.clone(), Zeroizing::new(l.password.clone())),
-                    "user" => self.vault.fill(&ctx, app.clone(), Zeroizing::new(l.username.clone())),
+                    "both" => { let _ = self.vault.fill(&ctx, Zeroizing::new(format!("{}\t{}", l.username, l.password)), false); }
+                    "pass" => { let _ = self.vault.fill(&ctx, Zeroizing::new(l.password.clone()), false); }
+                    "user" => { let _ = self.vault.fill(&ctx, Zeroizing::new(l.username.clone()), false); }
                     "edit" => self.vault.edit = Edit::Login(Some(i), l),
                     "del" => self.vault.confirm_delete = Some((true, i)),
                     _ => {}
@@ -637,7 +642,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(t) = text {
-                    self.vault.fill(&ctx, app.clone(), Zeroizing::new(t));
+                    let _ = self.vault.fill(&ctx, Zeroizing::new(t), false);
                 }
             }
             if let Some((is_login, i)) = self.vault.confirm_delete {
@@ -770,160 +775,209 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        theme::card(ui, pal, |ui| {
-            if !self.vault.path.exists() {
-                ui.label(egui::RichText::new("Сейф ещё не создан").size(16.0).strong().color(pal.ink));
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("Создайте мастер-пароль в основном окне. Подстановка начнётся после этого.").size(13.0).color(pal.mutd));
-                ui.add_space(8.0);
-                if theme::primary(ui, pal, "Создать сейф").clicked() {
-                    crate::platform::spawn_settings_gui_vault();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                return;
+        if !self.vault.path.exists() {
+            ui.label(egui::RichText::new("Сейф ещё не создан").size(18.0).strong().color(pal.ink));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("Создайте мастер-пароль в основном окне.").size(13.0).color(pal.mutd));
+            ui.add_space(10.0);
+            if theme::primary(ui, pal, "Создать сейф").clicked() {
+                crate::platform::spawn_settings_gui_vault();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if !self.vault.is_unlocked() {
-                ui.label(egui::RichText::new("Сейф заперт").size(16.0).strong().color(pal.ink));
-                ui.add_space(6.0);
-                theme::field(ui, pal, &mut self.vault.pw1, "Мастер-пароль", true);
-                ui.add_space(6.0);
-                if theme::primary(ui, pal, "Открыть").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.submit_vault_lock_form();
-                }
-                if !self.vault.msg.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
-                }
-                if theme::link(ui, pal, "Открыть ключом восстановления").clicked() {
-                    crate::platform::spawn_settings_gui_vault();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                return;
-            }
-            let search = ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("⌕").size(14.0).color(pal.mutd));
-                let r = theme::field(ui, pal, &mut self.v5.vault_search, "поиск", false);
-                ui.label(egui::RichText::new(super::summon_label()).size(12.0).color(pal.mutd));
-                r
-            }).inner;
-            if search.changed() {
-                self.v5.popup_sel = 0;
+            return;
+        }
+        if !self.vault.is_unlocked() {
+            ui.label(egui::RichText::new("Сейф заперт").size(18.0).strong().color(pal.ink));
+            ui.add_space(8.0);
+            let field = theme::field(ui, pal, &mut self.vault.pw1, "Мастер-пароль", true);
+            if self.v5.search_focus {
+                field.request_focus();
+                self.v5.search_focus = false;
             }
             ui.add_space(8.0);
-            let q = self.v5.vault_search.to_lowercase();
-            let app = focus.app.clone();
-            let ctx = ui.ctx().clone();
-            enum Row {
-                Login(u8, usize),
-                Card(usize),
+            if theme::primary(ui, pal, "Открыть").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.submit_vault_lock_form();
             }
-            let mut rows: Vec<Row> = Vec::new();
-            if let Some(v) = self.vault.unlocked_vault() {
-                let mut order: Vec<(u8, usize)> = Vec::new();
-                for (i, l) in v.data.logins.iter().enumerate() {
-                    let blob = format!("{} {} {} {}", l.label, l.username, l.notes, l.domain).to_lowercase();
-                    if !q.is_empty() && !blob.contains(&q) {
-                        continue;
-                    }
-                    order.push((l.rank(app.as_deref(), focus.title.as_deref(), focus.domain.as_deref()), i));
+            if !self.vault.msg.is_empty() {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
+            }
+            ui.add_space(6.0);
+            if theme::link(ui, pal, "Открыть ключом восстановления").clicked() {
+                crate::platform::spawn_settings_gui_vault();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
+        let search = theme::field(ui, pal, &mut self.v5.vault_search, "поиск", false);
+        if self.v5.search_focus {
+            search.request_focus();
+            self.v5.search_focus = false;
+        }
+        if search.changed() {
+            self.v5.popup_sel = 0;
+        }
+        ui.add_space(8.0);
+        let q = self.v5.vault_search.to_lowercase();
+        let app = focus.app.clone();
+        let ctx = ui.ctx().clone();
+        enum Row { Login(u8, usize), Card(usize) }
+        let mut rows: Vec<Row> = Vec::new();
+        if let Some(v) = self.vault.unlocked_vault() {
+            let mut order: Vec<(u8, usize)> = Vec::new();
+            for (i, l) in v.data.logins.iter().enumerate() {
+                let blob = format!("{} {} {} {}", l.label, l.username, l.notes, l.domain).to_lowercase();
+                if !q.is_empty() && !blob.contains(&q) {
+                    continue;
                 }
-                order.sort_by_key(|&(r, i)| (std::cmp::Reverse(r), i));
-                for (r, i) in order {
-                    rows.push(Row::Login(r, i));
-                }
-                for (i, c) in v.data.cards.iter().enumerate() {
-                    let blob = format!("{} {}", c.label, c.number).to_lowercase();
-                    if !q.is_empty() && !blob.contains(&q) {
-                        continue;
-                    }
+                order.push((l.rank(app.as_deref(), focus.title.as_deref(), focus.domain.as_deref()), i));
+            }
+            order.sort_by_key(|&(r, i)| (std::cmp::Reverse(r), i));
+            for (r, i) in order {
+                rows.push(Row::Login(r, i));
+            }
+            for (i, c) in v.data.cards.iter().enumerate() {
+                let blob = format!("{} {}", c.label, c.number).to_lowercase();
+                if q.is_empty() || blob.contains(&q) {
                     rows.push(Row::Card(i));
                 }
             }
-            let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
-            let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
-            let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            if !rows.is_empty() {
-                if down {
-                    self.v5.popup_sel = (self.v5.popup_sel + 1).min(rows.len() - 1);
-                }
-                if up {
-                    self.v5.popup_sel = self.v5.popup_sel.saturating_sub(1);
-                }
-                if self.v5.popup_sel >= rows.len() {
-                    self.v5.popup_sel = 0;
-                }
+        }
+        let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+        let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+        let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let only_user = ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Num1));
+        let only_pass = ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Num2));
+        if !rows.is_empty() {
+            if down {
+                self.v5.popup_sel = (self.v5.popup_sel + 1).min(rows.len() - 1);
             }
-            let mut pick: Option<(String, String)> = None;
-            if rows.is_empty() {
-                ui.label(egui::RichText::new(if q.is_empty() { "В сейфе пока нет записей." } else { "Ничего не найдено." }).size(13.0).color(pal.mutd));
+            if up {
+                self.v5.popup_sel = self.v5.popup_sel.saturating_sub(1);
             }
-            let mut group: Option<u8> = None;
-            if let Some(v) = self.vault.unlocked_vault() {
-                for (n, row) in rows.iter().enumerate() {
-                    let (rank, title, sub, kind) = match row {
-                        Row::Login(r, i) => {
-                            let l = &v.data.logins[*i];
-                            (*r, l.label.clone(), l.username.clone(), "Логин")
-                        }
-                        Row::Card(i) => {
-                            let c = &v.data.cards[*i];
-                            (0, format!("Карта · {}", c.label), c.masked(), "Номер")
-                        }
+            if self.v5.popup_sel >= rows.len() {
+                self.v5.popup_sel = 0;
+            }
+        }
+        #[derive(Clone, Copy)]
+        enum Kind { Both, User, Pass, Num }
+        let mut act: Option<Kind> = None;
+        if rows.is_empty() {
+            ui.label(egui::RichText::new(if q.is_empty() { "В сейфе пока нет записей." } else { "Ничего не найдено." }).size(13.0).color(pal.mutd));
+        }
+        let mut group: Option<u8> = None;
+        let mut clicked: Option<usize> = None;
+        if let Some(v) = self.vault.unlocked_vault() {
+            for (n, row) in rows.iter().enumerate() {
+                let (rank, title, sub) = match row {
+                    Row::Login(r, i) => {
+                        let l = &v.data.logins[*i];
+                        (*r, l.label.clone(), l.username.clone())
+                    }
+                    Row::Card(i) => {
+                        let c = &v.data.cards[*i];
+                        (0, format!("Карта · {}", c.label), c.masked())
+                    }
+                };
+                if group != Some(rank) {
+                    let head = match rank {
+                        2 => "Программа и сайт",
+                        1 => "Эта программа",
+                        _ => "Остальные",
                     };
-                    if group != Some(rank) {
-                        let head = match rank {
-                            2 => "Программа и сайт",
-                            1 => "Эта программа",
-                            _ => "Остальные",
-                        };
-                        ui.label(egui::RichText::new(head).size(12.0).color(pal.mutd));
-                        group = Some(rank);
-                    }
-                    let resp = ui.allocate_response(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
-                    if n == self.v5.popup_sel || rank > 0 {
-                        ui.painter().rect_filled(resp.rect, 6.0, pal.acc_soft);
-                    }
-                    if n == self.v5.popup_sel {
-                        ui.painter().rect_stroke(resp.rect, 6.0, Stroke::new(1.0, pal.acc));
-                    }
-                    ui.painter().text(resp.rect.left_top() + Vec2::new(10.0, 8.0), egui::Align2::LEFT_TOP, &title, theme::font(14.0), pal.ink);
-                    ui.painter().text(resp.rect.left_top() + Vec2::new(10.0, 24.0), egui::Align2::LEFT_TOP, &sub, theme::font(12.0), pal.mutd);
-                    ui.painter().text(resp.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, kind, theme::font(13.0), pal.mutd);
-                    let chosen = resp.clicked() || (enter && n == self.v5.popup_sel);
-                    if chosen {
-                        self.v5.popup_sel = n;
-                        pick = Some(match row {
-                            Row::Login(_, i) => {
-                                let l = &v.data.logins[*i];
-                                (l.username.clone(), l.password.clone())
-                            }
-                            Row::Card(i) => {
-                                let c = &v.data.cards[*i];
-                                (c.number.chars().filter(|ch| ch.is_ascii_digit()).collect(), String::new())
-                            }
-                        });
-                    }
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(head).size(12.0).color(pal.mutd));
+                    group = Some(rank);
+                }
+                let selected = n == self.v5.popup_sel;
+                let frame = egui::Frame::none()
+                    .fill(if selected || rank > 0 { pal.acc_soft } else { pal.card })
+                    .stroke(if selected { Stroke::new(1.0, pal.acc) } else { Stroke::NONE })
+                    .rounding(6.0)
+                    .inner_margin(egui::Margin::symmetric(8.0, 4.0));
+                let resp = frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new(title).size(14.0).color(pal.ink));
+                    ui.label(egui::RichText::new(sub).size(12.0).color(pal.mutd));
+                }).response.interact(egui::Sense::click());
+                if resp.clicked() {
+                    clicked = Some(n);
                 }
             }
-            if let Some((a, b)) = pick {
-                let t = if b.is_empty() { a } else { format!("{a}\t{b}") };
-                self.vault.fill(&ctx, app, Zeroizing::new(t));
+        }
+        if let Some(n) = clicked {
+            self.v5.popup_sel = n;
+            act = Some(match rows.get(n) {
+                Some(Row::Card(_)) => Kind::Num,
+                _ => Kind::Both,
+            });
+        } else if !rows.is_empty() && (enter || only_user || only_pass) {
+            act = Some(match rows.get(self.v5.popup_sel) {
+                Some(Row::Card(_)) => Kind::Num,
+                _ if only_user => Kind::User,
+                _ if only_pass => Kind::Pass,
+                _ => Kind::Both,
+            });
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+            let login = matches!(rows.get(self.v5.popup_sel), Some(Row::Login(_, _)));
+            if login && theme::primary(ui, pal, "Логин и пароль").clicked() {
+                act = Some(Kind::Both);
+            }
+            if login && theme::secondary(ui, pal, "Только имя").clicked() {
+                act = Some(Kind::User);
+            }
+            if login && theme::secondary(ui, pal, "Только пароль").clicked() {
+                act = Some(Kind::Pass);
+            }
+            if matches!(rows.get(self.v5.popup_sel), Some(Row::Card(_))) && theme::primary(ui, pal, "Номер").clicked() {
+                act = Some(Kind::Num);
+            }
+        });
+        let text = if let (Some(kind), Some(v)) = (act, self.vault.unlocked_vault()) {
+            rows.get(self.v5.popup_sel).map(|row| match (row, kind) {
+                (Row::Login(_, i), Kind::Both) => {
+                    let l = &v.data.logins[*i];
+                    format!("{}\t{}", l.username, l.password)
+                }
+                (Row::Login(_, i), Kind::User) => v.data.logins[*i].username.clone(),
+                (Row::Login(_, i), Kind::Pass) => v.data.logins[*i].password.clone(),
+                (Row::Card(i), _) => v.data.cards[*i].number.chars().filter(|ch| ch.is_ascii_digit()).collect(),
+                _ => String::new(),
+            })
+        } else {
+            None
+        };
+        let typed_ok = if let Some(text) = text {
+            self.vault.fill(&ctx, Zeroizing::new(text), true)
+        } else {
+            false
+        };
+        if typed_ok {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if !self.vault.msg.is_empty() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
+        }
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Enter — логин, Tab и пароль. Ctrl+1 — только имя. Ctrl+2 — только пароль.").size(12.0).color(pal.mutd));
+        ui.label(egui::RichText::new("Стрелки выбирают строку. Печать идёт в прежнее окно, без буфера обмена.").size(12.0).color(pal.mutd));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if theme::link(ui, pal, "Открыть сейф").clicked() {
+                crate::platform::spawn_settings_gui_vault();
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("↑↓ выбрать · Enter вставить · Esc закрыть").size(12.0).color(pal.mutd));
-            ui.label(egui::RichText::new("Вставка только по вашему действию, вводом в поле, без буфера обмена.").size(12.0).color(pal.mutd));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if theme::link(ui, pal, "Открыть сейф").clicked() {
-                    crate::platform::spawn_settings_gui_vault();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::link(ui, pal, "Запереть").clicked() {
+                    self.vault.lock();
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::link(ui, pal, "Запереть").clicked() {
-                        self.vault.lock();
-                    }
-                });
             });
         });
     }

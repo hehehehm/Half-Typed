@@ -134,8 +134,9 @@ pub struct Ui5 {
     pub tray_open: bool,
     pub vault_search: String,
     pub popup_sel: usize,
+    pub popup_ticks: u8,
+    pub search_focus: bool,
     pub copy_note: String,
-    pub delivery_rx: Option<std::sync::mpsc::Receiver<copies::Delivery>>,
     pub altgr_note: Option<String>,
 }
 
@@ -155,8 +156,9 @@ impl Default for Ui5 {
             tray_open: false,
             vault_search: String::new(),
             popup_sel: 0,
+            popup_ticks: 0,
+            search_focus: true,
             copy_note: String::new(),
-            delivery_rx: None,
             altgr_note: None,
         }
     }

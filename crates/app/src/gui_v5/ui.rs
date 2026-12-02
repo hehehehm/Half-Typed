@@ -19,26 +19,29 @@ impl App {
         if self.vault_popup {
             st::apply(ctx, !self.cfg.light_theme, theme::ACC);
             let pal = Palette::new(self.cfg.light_theme);
+            let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
+            let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
             let content_h = egui::CentralPanel::default()
                 .frame(
                     egui::Frame::none()
-                        .fill(pal.bg)
+                        .fill(pal.card)
                         .stroke(Stroke::new(1.0, pal.line))
                         .rounding(Rounding::same(12.0))
-                        .inner_margin(Margin::same(12.0)),
+                        .inner_margin(Margin::same(margin)),
                 )
                 .show(ctx, |ui| {
                     let scroll = egui::ScrollArea::vertical()
                         .auto_shrink([false, true])
                         .max_height(640.0)
                         .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width().max(420.0));
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
                             self.vault_popup_v5(ui, pal, focus);
                         });
-                    scroll.content_size.y + 28.0
+                    scroll.content_size.y + 2.0 * margin + 2.0
                 })
                 .inner;
-            self.place_vault_popup(ctx, content_h);
+            self.place_vault_popup(ctx, content_h, win_w);
             return;
         }
         if self.panel_only {
@@ -87,10 +90,11 @@ impl App {
             .frame(egui::Frame::none().fill(pal.side).inner_margin(Margin::same(12.0)))
             .show(ctx, |ui| self.sidebar(ui, pal, focus));
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::symmetric(20.0, 16.0)))
+            .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin { left: 24.0, right: 24.0, top: 20.0, bottom: 20.0 }))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     if self.tab == Tab::Home {
                         self.home_v5(ui, pal, focus);
                     } else if self.tab == Tab::Vault {
@@ -115,11 +119,11 @@ impl App {
         ui.add_space(12.0);
         let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки")];
         let mut go = None;
+        ui.spacing_mut().item_spacing.y = 2.0;
         for (tab, label) in items {
             if nav_item(ui, pal, label, self.tab == tab, None) {
                 go = Some(tab);
             }
-            ui.add_space(2.0);
         }
         ui.add_space(8.0);
         let (x0, x1) = {
@@ -132,7 +136,8 @@ impl App {
         let vault_lab = "Сейф";
         let stale = self.copies_mark_visible();
         let status = self.vault.state_text();
-        if nav_vault(ui, pal, vault_lab, status, self.tab == Tab::Vault, stale) {
+        let open = self.vault.is_unlocked();
+        if nav_vault(ui, pal, vault_lab, status, self.tab == Tab::Vault, stale, open) {
             go = Some(Tab::Vault);
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -194,7 +199,7 @@ impl App {
     fn home_v5(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
         if self.cfg.wants_summon_notice() {
             self.summon_notice(ui, pal);
-            ui.add_space(12.0);
+            theme::gap(ui);
         }
         theme::card(ui, pal, |ui| {
             ui.horizontal(|ui| {
@@ -216,69 +221,66 @@ impl App {
             });
             ui.label(egui::RichText::new("Пауза отключает только исправление.").size(13.0).color(pal.mutd));
         });
-        ui.columns(2, |cols| {
-            theme::card(&mut cols[0], pal, |ui| {
-                ui.label(egui::RichText::new("Текущая программа").size(13.0).color(pal.mutd));
+        let mut save = false;
+        let cfg = &mut self.cfg;
+        theme::card_pair(
+            ui,
+            pal,
+            "home",
+            |ui, side| if side == 0 {
+                theme::card_title(ui, pal, "Текущая программа", None);
                 let name = focus.app.as_deref().map(crate::icons::basename).unwrap_or("—");
-                ui.label(egui::RichText::new(name).size(18.0).strong().color(pal.ink));
+                ui.add(egui::Label::new(egui::RichText::new(name).size(14.0).color(pal.ink)).truncate());
                 let mut lang = focus.layout;
                 if let Some(app) = focus.app.as_deref() {
-                    if let Some(l) = self.cfg.layout_for(app) {
+                    if let Some(l) = cfg.layout_for(app) {
                         lang = Some(l);
                     }
                 }
                 let mut pick = lang.unwrap_or(Lang::Ru);
                 if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
                     if let Some(app) = focus.app.clone() {
-                        self.cfg.set_layout(&app, pick);
-                        self.save();
+                        cfg.set_layout(&app, pick);
+                        save = true;
                     }
                 }
-                ui.add_space(6.0);
-                let excluded = focus.app.as_deref().map(|a| self.cfg.is_exception(a)).unwrap_or(false);
+                let excluded = focus.app.as_deref().map(|a| cfg.is_exception(a)).unwrap_or(false);
                 let lab = if excluded { "Включить здесь" } else { "Отключить здесь" };
                 if theme::link(ui, pal, lab).clicked() {
                     if let Some(app) = focus.app.clone() {
                         if excluded {
-                            self.cfg.exception_apps.retain(|e| e.to_lowercase() != app.to_lowercase());
+                            cfg.exception_apps.retain(|e| e.to_lowercase() != app.to_lowercase());
                         } else {
-                            self.cfg.add_exception(&app);
+                            cfg.add_exception(&app);
                         }
-                        self.save();
+                        save = true;
                     }
                 }
-            });
-            theme::card(&mut cols[1], pal, |ui| {
-                ui.label(egui::RichText::new("Смелость исправления").size(13.0).color(pal.mutd));
-                ui.add_space(4.0);
-                let mut b = self.cfg.boldness;
+            } else {
+                theme::card_title(ui, pal, "Смелость исправления", None);
+                let mut b = cfg.boldness;
                 if theme::segment(ui, pal, &mut b, &[(Boldness::Cautious, "Осторожно"), (Boldness::Typical, "Обычно"), (Boldness::Bold, "Смело")]) {
-                    self.cfg.boldness = b;
-                    self.save();
+                    cfg.boldness = b;
+                    save = true;
                 }
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(b.hint()).size(13.0).color(pal.mutd));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Исправлять опечатки").size(14.0).color(pal.ink));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::toggle(ui, pal, &mut self.cfg.fix_typos) {
-                            self.save();
-                        }
-                    });
-                });
-            });
-        });
+                ui.label(egui::RichText::new(b.hint()).size(12.0).color(pal.mutd));
+                if theme::toggle_row(ui, pal, "Исправлять опечатки", &mut cfg.fix_typos) {
+                    save = true;
+                }
+            },
+        );
+        if save {
+            self.save();
+        }
         theme::card(ui, pal, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Последние исправления").size(14.0).strong().color(pal.ink));
+                ui.label(egui::RichText::new("Последние исправления").size(16.0).strong().color(pal.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new("Отмена: Backspace сразу после исправления").size(12.0).color(pal.mutd));
                 });
             });
-            ui.add_space(6.0);
             if self.v5.corrections.is_empty() {
-                ui.label(egui::RichText::new("Пока нет исправлений в этом сеансе.").size(13.0).color(pal.mutd));
+                ui.label(egui::RichText::new("Пока нет исправлений в этом сеансе.").size(14.0).color(pal.mutd));
             } else {
                 let rows: Vec<Correction> = self.v5.corrections.iter().rev().take(8).cloned().collect();
                 for (i, c) in rows.iter().enumerate() {
@@ -293,7 +295,7 @@ impl App {
                             ui.label(egui::RichText::new("→").size(14.0).color(pal.mutd));
                             ui.label(egui::RichText::new(&c.fixed).size(14.0).strong().color(pal.ink));
                         });
-                        ui.label(egui::RichText::new(&c.app).size(13.0).color(pal.mutd));
+                        ui.add(egui::Label::new(egui::RichText::new(&c.app).size(12.0).color(pal.mutd)).truncate());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if c.undone {
                                 ui.label(egui::RichText::new("отменено · слово исключено").size(12.0).color(pal.mutd));
@@ -1167,17 +1169,11 @@ impl App {
 }
 
 fn nav_item(ui: &mut egui::Ui, pal: Palette, label: &str, on: bool, extra: Option<&str>) -> bool {
-    let r = ui.allocate_response(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    let r = ui.allocate_response(Vec2::new(ui.available_width(), theme::NAV_H), egui::Sense::click());
     if on {
         ui.painter().rect_filled(r.rect, 8.0, pal.card);
     }
-    ui.painter().text(
-        r.rect.left_center() + Vec2::new(14.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        theme::font(15.0),
-        pal.ink,
-    );
+    ui.painter().text(r.rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, label, theme::font(14.0), pal.ink);
     if let Some(e) = extra {
         ui.painter().text(r.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, e, theme::font(12.0), pal.mutd);
     }
@@ -1187,20 +1183,17 @@ fn nav_item(ui: &mut egui::Ui, pal: Palette, label: &str, on: bool, extra: Optio
     r.clicked()
 }
 
-fn nav_vault(ui: &mut egui::Ui, pal: Palette, label: &str, status: &str, on: bool, stale: bool) -> bool {
-    let r = ui.allocate_response(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+fn nav_vault(ui: &mut egui::Ui, pal: Palette, label: &str, status: &str, on: bool, stale: bool, open: bool) -> bool {
+    let r = ui.allocate_response(Vec2::new(ui.available_width(), theme::NAV_H), egui::Sense::click());
     if on {
         ui.painter().rect_filled(r.rect, 8.0, pal.card);
-    } else {
-        ui.painter().rect_stroke(r.rect, 8.0, Stroke::new(1.0, pal.line));
     }
-    ui.painter().text(r.rect.left_center() + Vec2::new(14.0, 0.0), egui::Align2::LEFT_CENTER, label, theme::font(15.0), pal.ink);
-    let mut x = r.rect.right() - 12.0;
-    if stale {
-        ui.painter().circle_filled(egui::pos2(x, r.rect.center().y), 3.5, pal.warn);
-        x -= 12.0;
-    }
-    ui.painter().text(egui::pos2(x, r.rect.center().y), egui::Align2::RIGHT_CENTER, status, theme::font(13.0), pal.ink);
+    let dot = if open { pal.ok } else { pal.mutd };
+    let c = r.rect.left_center() + Vec2::new(16.0, 0.0);
+    ui.painter().circle_filled(c, 4.0, dot);
+    ui.painter().text(c + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, label, theme::font(14.0), pal.ink);
+    let text = if stale { format!("{status} · копии") } else { status.to_string() };
+    ui.painter().text(r.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, text, theme::font(12.0), pal.mutd);
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1404,10 +1397,9 @@ impl App {
         }
     }
 
-    fn place_vault_popup(&mut self, ctx: &egui::Context, content_h: f32) {
+    fn place_vault_popup(&mut self, ctx: &egui::Context, content_h: f32, w: f32) {
         self.v5.popup_ticks = self.v5.popup_ticks.saturating_add(1);
-        let h = content_h.clamp(160.0, 520.0);
-        let w = 440.0;
+        let h = content_h.clamp(120.0, 520.0);
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w, h)));
         if self.v5.popup_ticks <= 4 {
             let anchor = crate::platform::read_fill_anchor();

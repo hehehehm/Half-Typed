@@ -9,7 +9,7 @@ mod pages;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
-pub use theme::{Palette, TRAY_SIZE, WIN, WIN_MIN};
+pub use theme::{toggle_row as v5_toggle_row, Palette, ACC as V5_ACC, TRAY_SIZE, WIN, WIN_MIN};
 use layout_keeper_core::Boldness;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

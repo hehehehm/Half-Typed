@@ -941,7 +941,7 @@ impl App {
             #[cfg(windows)]
             {
                 st::sep(ui);
-                self.admin_section(ui);
+                self.admin_section(ui, None);
             }
         });
 
@@ -994,9 +994,9 @@ impl App {
     }
 
     #[cfg(windows)]
-    fn admin_section(&mut self, ui: &mut egui::Ui) {
+    fn admin_section(&mut self, ui: &mut egui::Ui, v5p: Option<v5::Palette>) {
         use crate::platform::win_admin;
-        let accent = Tab::Settings.color();
+        let accent = if v5p.is_some() { v5::V5_ACC } else { Tab::Settings.color() };
         let done = self.admin_job.as_ref().and_then(|(on, r)| r.lock().ok().and_then(|mut g| g.take()).map(|r| (*on, r)));
         if let Some((on, result)) = done {
             self.admin_job = None;
@@ -1018,14 +1018,15 @@ impl App {
         let real = win_admin::task_exists() && win_admin::task_points_here();
         let mut want = if busy { self.cfg.run_as_admin } else { real };
         let toggled = ui
-            .add_enabled_ui(!busy, |ui| {
-                st::toggle_row(
+            .add_enabled_ui(!busy, |ui| match v5p {
+                Some(pal) => v5::v5_toggle_row(ui, pal, "Администратор", &mut want),
+                None => st::toggle_row(
                     ui,
                     &mut want,
                     "Администратор",
                     "Переключение раскладки в окнах от имени администратора (через Планировщик заданий)",
                     accent,
-                )
+                ),
             })
             .inner;
         if toggled && !busy {

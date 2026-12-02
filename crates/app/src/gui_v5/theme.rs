@@ -84,7 +84,11 @@ pub fn card(ui: &mut Ui, pal: Palette, add: impl FnOnce(&mut Ui)) {
         .stroke(Stroke::new(1.0, pal.line))
         .rounding(Rounding::same(CARD_R))
         .inner_margin(Margin::same(PAD))
-        .show(ui, add);
+        .outer_margin(Margin { left: 0.0, right: 0.0, top: 0.0, bottom: 12.0 })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            add(ui);
+        });
 }
 
 pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {

@@ -128,7 +128,7 @@ impl App {
         };
         let y = ui.cursor().min.y;
         ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(1.0, pal.line));
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         let vault_lab = "Сейф";
         let stale = self.copies_mark_visible();
         let status = self.vault.state_text();
@@ -216,7 +216,6 @@ impl App {
             });
             ui.label(egui::RichText::new("Пауза отключает только исправление.").size(13.0).color(pal.mutd));
         });
-        ui.add_space(12.0);
         ui.columns(2, |cols| {
             theme::card(&mut cols[0], pal, |ui| {
                 ui.label(egui::RichText::new("Текущая программа").size(13.0).color(pal.mutd));
@@ -270,7 +269,6 @@ impl App {
                 });
             });
         });
-        ui.add_space(12.0);
         theme::card(ui, pal, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Последние исправления").size(14.0).strong().color(pal.ink));
@@ -312,7 +310,6 @@ impl App {
                 }
             }
         });
-        ui.add_space(12.0);
         theme::card(ui, pal, |ui| {
             self.vault_mark(ui, pal);
         });
@@ -330,7 +327,7 @@ impl App {
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(format!("△ {note}")).size(13.0).color(pal.warn));
                 }
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if theme::primary(ui, pal, "Закрыть").clicked() {
                         self.cfg.dismiss_summon_notice();
@@ -488,7 +485,7 @@ impl App {
         ui.label(egui::RichText::new("Разрешение системы").size(26.0).strong().color(pal.ink));
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Для исправления текста в других программах требуется разрешение системы на доступ к вводу.").size(14.0).color(pal.ink));
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         if theme::primary(ui, pal, "Открыть параметры системы").clicked() {
             crate::platform::open_accessibility_settings();
         }
@@ -501,7 +498,7 @@ impl App {
     fn wiz_keys(&mut self, ui: &mut egui::Ui, pal: Palette) {
         ui.label(egui::RichText::new("Клавиши").size(26.0).strong().color(pal.ink));
         ui.label(egui::RichText::new("Значения по умолчанию. Для изменения выберите поле.").size(13.0).color(pal.mutd));
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         key_row(ui, pal, "Конвертация (последнее слово)", "Pause · macOS: Shift+Shift");
         key_row(ui, pal, "Отмена исправления", "Backspace сразу");
         key_row(ui, pal, "Сейф у курсора", "Ctrl+Alt+V · macOS: Ctrl+Shift+V");
@@ -665,7 +662,7 @@ impl App {
                     });
                 });
             });
-            ui.add_space(10.0);
+            ui.add_space(12.0);
         }
         let slots = copies::inspect(&self.cfg);
         theme::card(ui, pal, |ui| {
@@ -753,7 +750,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Облачная папка — каталог, который синхронизирует клиент на этом компьютере. Typed только копирует файл в папку.").size(12.0).color(pal.mutd));
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 if theme::primary(ui, pal, "Обновить все три").clicked() {
@@ -772,7 +769,6 @@ impl App {
                 theme::info_amber(ui, pal, "Папка сейфа лежит внутри синхронизируемой папки, локальная и облачная копии совпадут.", "");
             }
         });
-        ui.add_space(10.0);
         theme::card(ui, pal, |ui| {
             ui.label(egui::RichText::new("Та же пометка в панели трея и на Главной. Значок трея не меняется, уведомления не показываются.").size(13.0).color(pal.ink));
             ui.add_space(8.0);
@@ -853,7 +849,6 @@ impl App {
                 ui.label(egui::RichText::new(&self.v5.recovery.paper).size(16.0).monospace().color(pal.ink));
                 ui.label(egui::RichText::new("Снимок или облачная копия кода дают доступ к сейфу тому, кто их получит.").size(12.0).color(pal.mutd));
             }
-            ui.add_space(10.0);
             ui.separator();
             ui.label(egui::RichText::new("Дополнительная проверка: код из приложения").size(15.0).strong().color(pal.ink));
             let b32 = recovery::encode_totp_secret(&self.v5.recovery.totp_secret);
@@ -1078,7 +1073,7 @@ impl App {
                 ui.label(egui::RichText::new("Файл содержит пароли в незашифрованном виде.").size(13.0).color(pal.ink));
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("Удаление: перезапись и удаление без Корзины. На SSD и в APFS перезапись не гарантирует уничтожение данных.").size(13.0).color(pal.mutd));
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if theme::secondary(ui, pal, "Удалить файл").clicked() {
                         if let Some(p) = &self.v5.import.path {
@@ -1150,7 +1145,7 @@ impl App {
                     ui.label(egui::RichText::new(e).size(13.0).color(pal.warn));
                 }
             }
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if theme::link(ui, pal, "Отмена").clicked() {
                     self.v5.vault_pane = VaultPane::Main;

@@ -92,6 +92,8 @@ struct App {
     #[cfg_attr(not(windows), allow(dead_code))]
     admin_job: Option<(bool, AdminJobResult)>,
     #[cfg_attr(not(windows), allow(dead_code))]
+    admin_ensured: bool,
+    #[cfg_attr(not(windows), allow(dead_code))]
     daemon_admin: (Option<bool>, bool, Option<Instant>),
     catalog: crate::app_catalog::AppCatalog,
     suggest_open: bool,
@@ -967,6 +969,31 @@ impl App {
     }
 
     #[cfg(windows)]
+    fn ensure_admin_task(&mut self, ctx: &egui::Context) {
+        if self.admin_ensured || self.admin_job.is_some() {
+            return;
+        }
+        self.admin_ensured = true;
+        if !self.cfg.run_as_admin {
+            return;
+        }
+        if crate::platform::win_admin::task_exists() && crate::platform::win_admin::task_points_here() {
+            return;
+        }
+        let result: AdminJobResult = Arc::new(Mutex::new(None));
+        let slot = result.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let r = crate::platform::win_admin::run_helper_elevated(true);
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(r);
+            }
+            ctx.request_repaint();
+        });
+        self.admin_job = Some((true, result));
+    }
+
+    #[cfg(windows)]
     fn admin_section(&mut self, ui: &mut egui::Ui) {
         use crate::platform::win_admin;
         let accent = Tab::Settings.color();
@@ -979,12 +1006,17 @@ impl App {
                     self.cfg.run_as_admin = on;
                     self.save();
                 }
-                Err(e) if e == "cancelled" => self.status = "Отменено".into(),
+                Err(e) if e == "cancelled" => {
+                    self.cfg.run_as_admin = false;
+                    self.save();
+                    self.status = "Отменено".into();
+                }
                 Err(e) => self.status = format!("Ошибка: {e}"),
             }
         }
         let busy = self.admin_job.is_some();
-        let mut want = self.cfg.run_as_admin;
+        let real = win_admin::task_exists() && win_admin::task_points_here();
+        let mut want = if busy { self.cfg.run_as_admin } else { real };
         let toggled = ui
             .add_enabled_ui(!busy, |ui| {
                 st::toggle_row(
@@ -1638,6 +1670,8 @@ impl eframe::App for App {
             crate::platform::ensure_login_item();
             self.apply_logo(ctx);
             self.chrome_ready = true;
+            #[cfg(windows)]
+            self.ensure_admin_task(ctx);
         }
         crate::tray::set_repaint_ctx(ctx.clone());
         if let Some(tray) = &self.tray {
@@ -1869,6 +1903,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         logo_fade_textures: [None, None, None],
         sea_textures: [None, None],
         admin_job: None,
+        admin_ensured: false,
         daemon_admin: (None, true, None),
         catalog: crate::app_catalog::AppCatalog::new(),
         suggest_open: false,

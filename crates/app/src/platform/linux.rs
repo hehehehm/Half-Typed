@@ -595,9 +595,6 @@ impl Daemon {
         let app = self.x.app_id();
         let lang = self.x.current_lang();
         let cmds = self.ctl.tick(app.as_deref(), lang);
-        if let Some(lang) = self.ctl.take_badge() {
-            crate::overlay::show_layout(lang.code());
-        }
         self.run_commands(cmds);
         if !self.mods.any() {
             if let Some(r) = self.pending.take() {

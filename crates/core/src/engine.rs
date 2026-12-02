@@ -232,7 +232,6 @@ impl Engine {
         self.last = None;
         self.nudge = None;
         self.run.clear();
-        self.tainted = false;
     }
 
     pub fn poison(&mut self) {
@@ -247,6 +246,7 @@ impl Engine {
         self.live = Live::Wait;
         self.switched = None;
         self.word_main = None;
+        self.tainted = false;
     }
 
     pub fn take_layout_nudge(&mut self) -> Option<Lang> {
@@ -404,10 +404,10 @@ impl Engine {
         if !self.keys.is_empty() {
             self.keys.pop();
             self.shown.pop();
-            self.poison();
             if self.keys.is_empty() {
                 self.clear_word();
-                self.tainted = true;
+            } else if self.live == Live::Dead {
+                self.live = Live::Wait;
             }
             return None;
         }
@@ -564,7 +564,7 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) {
+            if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) {
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
                     None => vec![main, back],

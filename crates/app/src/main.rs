@@ -96,9 +96,23 @@ fn real_main() -> Result<(), String> {
         "run" => {
             let (cfg, path) = load()?;
             #[cfg(windows)]
-            if cfg.run_as_admin && platform::win_admin::hand_over_to_task(&args) {
-                return Ok(());
-            }
+            let cfg = {
+                let mut cfg = cfg;
+                if cfg.run_as_admin && !(platform::win_admin::task_exists() && platform::win_admin::task_points_here()) {
+                    match platform::win_admin::run_helper_elevated(true) {
+                        Ok(()) => {}
+                        Err(e) if e == "cancelled" => {
+                            cfg.run_as_admin = false;
+                            let _ = cfg.save(&path);
+                        }
+                        Err(e) => log::warn!("admin task: {e}"),
+                    }
+                }
+                if cfg.run_as_admin && platform::win_admin::hand_over_to_task(&args) {
+                    return Ok(());
+                }
+                cfg
+            };
             eprintln!("Typed {} — config: {}", env!("CARGO_PKG_VERSION"), path.display());
             log::info!(
                 "autocorrect={} auto_learn={} hotkey={} summon={} remembered_apps={}",

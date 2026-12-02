@@ -32,7 +32,8 @@ pub struct Controller {
     apply_since: Option<Instant>,
     self_switch: Option<Lang>,
     hands_off: bool,
-    badge: Option<Lang>,
+    own_focus: bool,
+    layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
     config_mtime: Option<SystemTime>,
     last_reload_check: Instant,
@@ -57,7 +58,8 @@ impl Controller {
             apply_since: None,
             self_switch: None,
             hands_off: false,
-            badge: None,
+            own_focus: false,
+            layout_hold: None,
             replacement_pending: false,
             config_mtime,
             last_reload_check: Instant::now(),
@@ -200,13 +202,26 @@ impl Controller {
         self.engine.options.preferred_lang = self.app.as_deref().and_then(|a| self.config.layout_for(a));
     }
 
-    pub fn take_badge(&mut self) -> Option<Lang> {
-        self.badge.take()
+    pub fn user_switched_layout(&mut self) {
+        self.hands_off = true;
+        self.apply_want = None;
+        self.apply_since = None;
+        self.self_switch = None;
+        self.layout_hold = None;
+        self.expected = None;
+        self.engine.reset();
     }
 
     pub fn tick(&mut self, app: Option<&str>, layout: Option<Lang>) -> Vec<Command> {
         self.maybe_reload();
         let mut out = Vec::new();
+        if app.is_some_and(|a| is_own_app(a)) {
+            self.own_focus = true;
+            self.refresh_preferred_lang();
+            self.flush_launches();
+            return out;
+        }
+        self.own_focus = false;
         let app_changed = app != self.app.as_deref();
         if app_changed {
             if let (Some(prev), Some(l)) = (self.app.clone(), self.layout) {
@@ -220,6 +235,7 @@ impl Controller {
             self.apply_want = None;
             self.apply_since = None;
             self.self_switch = None;
+            self.layout_hold = None;
             self.expected = None;
             self.app = app.map(str::to_string);
             self.refresh_preferred_lang();
@@ -228,7 +244,6 @@ impl Controller {
                 if let Some(want) = self.config.layout_for(a) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
-                    self.badge = Some(want);
                     if layout != Some(want) {
                         self.apply_want = Some(want);
                         self.apply_since = Some(Instant::now());
@@ -240,10 +255,7 @@ impl Controller {
             return out;
         }
         if self.hands_off {
-            if layout != self.layout {
-                self.layout = layout;
-                self.engine.reset();
-            }
+            self.layout = layout;
             self.refresh_preferred_lang();
             self.flush_launches();
             return out;
@@ -254,42 +266,46 @@ impl Controller {
                 self.apply_since = None;
                 self.self_switch = None;
                 self.layout = layout;
-            } else if layout != self.layout && layout.is_some() && layout != Some(want) {
-                self.note_manual(layout);
             } else if self.apply_since.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
                 out.push(Command::SwitchLayout(want));
             } else {
                 self.apply_want = None;
                 self.apply_since = None;
                 self.self_switch = None;
+                self.layout = layout;
             }
         } else if let Some(sw) = self.self_switch {
-            if layout == Some(sw) {
+            if layout == Some(sw) || self.apply_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
                 self.self_switch = None;
+                self.apply_since = None;
                 self.layout = layout;
-            } else if layout != self.layout && layout.is_some() && layout != Some(sw) {
-                self.note_manual(layout);
             }
         } else if layout != self.layout {
-            self.note_manual(layout);
+            if let Some(l) = layout {
+                let n = match self.layout_hold {
+                    Some((prev, n)) if prev == l => n.saturating_add(1),
+                    _ => 0,
+                };
+                if n >= 8 {
+                    self.user_switched_layout();
+                    self.layout = Some(l);
+                } else {
+                    self.layout_hold = Some((l, n));
+                }
+            }
+        } else {
+            self.layout_hold = None;
         }
         self.refresh_preferred_lang();
         self.flush_launches();
         out
     }
 
-    fn note_manual(&mut self, layout: Option<Lang>) {
-        self.hands_off = true;
-        self.apply_want = None;
-        self.apply_since = None;
-        self.self_switch = None;
-        self.expected = None;
-        self.layout = layout;
-        self.engine.reset();
-    }
-
     pub fn on_input(&mut self, input: Input) -> Vec<Command> {
         self.refresh_preferred_lang();
+        if self.own_focus && !matches!(input, Input::Summon | Input::Pause) {
+            return vec![];
+        }
         if matches!(input, Input::Summon) {
             return vec![Command::SummonGui];
         }
@@ -356,6 +372,7 @@ impl Controller {
         self.expected = None;
         if self.layout != Some(lang) {
             self.self_switch = Some(lang);
+            self.apply_since = Some(Instant::now());
         }
     }
 

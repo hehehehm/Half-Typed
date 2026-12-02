@@ -86,14 +86,14 @@ impl VaultUi {
     }
 
     pub fn adopt_session(&mut self) {
-        if self.session_checked || self.vault.is_some() {
+        if self.vault.is_some() {
             return;
         }
-        self.session_checked = true;
         if let Some(k) = crate::session::load() {
             if let Ok(v) = Vault::open_with_key(&self.path, k) {
                 self.vault = Some(v);
                 self.session_held = true;
+                self.session_checked = true;
                 self.msg.clear();
             }
         }

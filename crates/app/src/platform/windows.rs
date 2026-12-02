@@ -91,7 +91,6 @@ struct State {
     rshift: bool,
     swallow_up: Option<u32>,
     word_lang: Option<Lang>,
-    last_caret: Option<(i32, i32)>,
 }
 
 thread_local! {
@@ -515,6 +514,9 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
         }
         return false;
     }
+    if down && user_layout_chord(vk) {
+        st.ctl.user_switched_layout();
+    }
     if !down || is_modifier(vk) {
         return false;
     }
@@ -524,13 +526,9 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
         st.word_lang = None;
         return true;
     }
-    if matches!(vk, 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E) {
+    if matches!(vk, 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E) && st.ctl.current_word_len() > 0 {
         enqueue(st, Input::Key { key: Key::Poison, modifiers: false });
-        st.last_caret = caret_point();
         return false;
-    }
-    if caret_jumped(st) {
-        enqueue(st, Input::Key { key: Key::Poison, modifiers: false });
     }
     super::win_secure::poke();
     if super::win_secure::active() {
@@ -681,19 +679,15 @@ fn flush() {
 fn tick() {
     let hwnd = target_window();
     let (app, lang) = foreground_for(hwnd);
-    let (cmds, badge) = STATE.with(|s| {
+    let cmds = STATE.with(|s| {
         let mut g = s.borrow_mut();
-        let Some(st) = g.as_mut() else { return (vec![], None) };
+        let Some(st) = g.as_mut() else { return vec![] };
         let mut cmds = st.ctl.tick(app.as_deref(), lang);
         if st.pending.iter().any(|c| matches!(c, Command::Replace(_))) {
             cmds.retain(|c| !matches!(c, Command::SwitchLayout(_)));
         }
-        let badge = st.ctl.take_badge();
-        (cmds, badge)
+        cmds
     });
-    if let Some(lang) = badge {
-        crate::overlay::show_layout(lang.code());
-    }
     if super::win_secure::active() {
         return;
     }
@@ -973,7 +967,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         DAEMON_THREAD.store(thread_id, std::sync::atomic::Ordering::SeqCst);
         STATE.with(|s| {
             *s.borrow_mut() =
-                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None, last_caret: None })
+                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None })
         });
         let hmod = GetModuleHandleW(ptr::null());
         let kb: HHOOK = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), hmod, 0);
@@ -1232,35 +1226,17 @@ fn show_hwnds(ids: &[isize]) {
     }
 }
 
-fn caret_point() -> Option<(i32, i32)> {
-    unsafe {
-        let mut info: GUITHREADINFO = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-        if GetGUIThreadInfo(0, &mut info) == 0 || info.hwndCaret.is_null() {
-            return None;
-        }
-        let r = info.rcCaret;
-        if r.right <= r.left && r.bottom <= r.top {
-            return None;
-        }
-        let mut pt = POINT { x: r.left, y: r.bottom };
-        if ClientToScreen(info.hwndCaret, &mut pt) == 0 {
-            return None;
-        }
-        Some((pt.x, pt.y))
+fn user_layout_chord(vk: u32) -> bool {
+    let alt = key_down(VK_MENU);
+    let ctrl = key_down(VK_CONTROL);
+    let shift = key_down(VK_SHIFT) || matches!(vk, 0x10 | 0xA0 | 0xA1);
+    let win = key_down(VK_LWIN) || key_down(VK_RWIN);
+    let is_shift = matches!(vk, 0x10 | 0xA0 | 0xA1);
+    let is_alt = matches!(vk, 0x12 | 0xA4 | 0xA5);
+    if !ctrl && !win && ((is_shift && alt) || (is_alt && shift)) {
+        return true;
     }
-}
-
-fn caret_jumped(st: &mut State) -> bool {
-    let now = caret_point();
-    let jumped = match (st.last_caret, now) {
-        (Some((x, y)), Some((nx, ny))) => (nx - x).abs() > 48 || (ny - y).abs() > 12,
-        _ => false,
-    };
-    if now.is_some() {
-        st.last_caret = now;
-    }
-    jumped
+    win && !ctrl && !alt && vk == 0x20
 }
 
 fn force_foreground(hwnd: HWND) {

@@ -28,6 +28,12 @@ pub struct Controller {
     app: Option<String>,
     layout: Option<Lang>,
     expected: Option<(Lang, Instant)>,
+    apply_want: Option<Lang>,
+    apply_since: Option<Instant>,
+    self_switch: Option<Lang>,
+    hands_off: bool,
+    own_focus: bool,
+    layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
     config_mtime: Option<SystemTime>,
     last_reload_check: Instant,
@@ -35,8 +41,6 @@ pub struct Controller {
     last_launch_save: Instant,
     last_correction: Option<(String, String)>,
 }
-
-const EXPECT_WINDOW: Duration = Duration::from_secs(5);
 
 impl Controller {
     pub fn new(config: Config, path: Option<PathBuf>) -> Self {
@@ -50,6 +54,12 @@ impl Controller {
             app: None,
             layout: None,
             expected: None,
+            apply_want: None,
+            apply_since: None,
+            self_switch: None,
+            hands_off: false,
+            own_focus: false,
+            layout_hold: None,
             replacement_pending: false,
             config_mtime,
             last_reload_check: Instant::now(),
@@ -72,7 +82,11 @@ impl Controller {
     }
 
     pub fn take_last_correction(&mut self) -> Option<(String, String)> {
-        self.last_correction.take()
+        let pair = self.last_correction.take()?;
+        let app = self.app.as_deref().unwrap_or("");
+        let name = crate::icons::basename(app);
+        crate::recent::record(if name.is_empty() { "—" } else { name }, &pair.0, &pair.1);
+        Some(pair)
     }
 
     pub fn undo_hotkey(&self) -> Hotkey {
@@ -188,14 +202,26 @@ impl Controller {
         self.engine.options.preferred_lang = self.app.as_deref().and_then(|a| self.config.layout_for(a));
     }
 
+    pub fn user_switched_layout(&mut self) {
+        self.hands_off = true;
+        self.apply_want = None;
+        self.apply_since = None;
+        self.self_switch = None;
+        self.layout_hold = None;
+        self.expected = None;
+        self.engine.reset();
+    }
+
     pub fn tick(&mut self, app: Option<&str>, layout: Option<Lang>) -> Vec<Command> {
         self.maybe_reload();
-        if let Some((_, t)) = self.expected {
-            if t.elapsed() > EXPECT_WINDOW {
-                self.expected = None;
-            }
-        }
         let mut out = Vec::new();
+        if app.is_some_and(|a| is_own_app(a)) {
+            self.own_focus = true;
+            self.refresh_preferred_lang();
+            self.flush_launches();
+            return out;
+        }
+        self.own_focus = false;
         let app_changed = app != self.app.as_deref();
         if app_changed {
             if let (Some(prev), Some(l)) = (self.app.clone(), self.layout) {
@@ -205,35 +231,70 @@ impl Controller {
             }
             self.engine.reset();
             self.replacement_pending = false;
+            self.hands_off = false;
+            self.apply_want = None;
+            self.apply_since = None;
+            self.self_switch = None;
+            self.layout_hold = None;
+            self.expected = None;
             self.app = app.map(str::to_string);
             self.refresh_preferred_lang();
             self.layout = layout;
-            self.expected = None;
             if let Some(a) = app {
-                if self.config.layout_for(a).is_some() {
+                if let Some(want) = self.config.layout_for(a) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
-                }
-                if let Some(want) = self.config.layout_for(a) {
-                    log::debug!("focus: applying remembered layout {want}");
-                    self.expected = Some((want, Instant::now()));
-                    out.push(Command::SwitchLayout(want));
+                    if layout != Some(want) {
+                        self.apply_want = Some(want);
+                        self.apply_since = Some(Instant::now());
+                        self.self_switch = Some(want);
+                        out.push(Command::SwitchLayout(want));
+                    }
                 }
             }
             return out;
         }
-        if layout != self.layout {
+        if self.hands_off {
             self.layout = layout;
-            if self.expected.is_none() && !self.replacement_pending {
-                if let (Some(l), Some(a)) = (layout, self.app.clone()) {
-                    self.learn(&a, l);
+            self.refresh_preferred_lang();
+            self.flush_launches();
+            return out;
+        }
+        if let Some(want) = self.apply_want {
+            if layout == Some(want) {
+                self.apply_want = None;
+                self.apply_since = None;
+                self.self_switch = None;
+                self.layout = layout;
+            } else if self.apply_since.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+                out.push(Command::SwitchLayout(want));
+            } else {
+                self.apply_want = None;
+                self.apply_since = None;
+                self.self_switch = None;
+                self.layout = layout;
+            }
+        } else if let Some(sw) = self.self_switch {
+            if layout == Some(sw) || self.apply_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+                self.self_switch = None;
+                self.apply_since = None;
+                self.layout = layout;
+            }
+        } else if layout != self.layout {
+            if let Some(l) = layout {
+                let n = match self.layout_hold {
+                    Some((prev, n)) if prev == l => n.saturating_add(1),
+                    _ => 0,
+                };
+                if n >= 8 {
+                    self.user_switched_layout();
+                    self.layout = Some(l);
+                } else {
+                    self.layout_hold = Some((l, n));
                 }
             }
-        }
-        if !self.replacement_pending {
-            if let Some((want, _)) = self.expected {
-                out.push(Command::SwitchLayout(want));
-            }
+        } else {
+            self.layout_hold = None;
         }
         self.refresh_preferred_lang();
         self.flush_launches();
@@ -242,6 +303,9 @@ impl Controller {
 
     pub fn on_input(&mut self, input: Input) -> Vec<Command> {
         self.refresh_preferred_lang();
+        if self.own_focus && !matches!(input, Input::Summon | Input::Pause) {
+            return vec![];
+        }
         if matches!(input, Input::Summon) {
             return vec![Command::SummonGui];
         }
@@ -251,6 +315,10 @@ impl Controller {
             return vec![];
         }
         if self.active_is_exception() {
+            self.engine.reset();
+            return vec![];
+        }
+        if self.hands_off && matches!(input, Input::Key { .. }) {
             self.engine.reset();
             return vec![];
         }
@@ -284,9 +352,14 @@ impl Controller {
             }
             None => {
                 if let Some(lang) = nudge {
-                    self.layout = Some(lang);
-                    self.expected = Some((lang, Instant::now()));
-                    vec![Command::SwitchLayout(lang)]
+                    if self.hands_off {
+                        vec![]
+                    } else {
+                        self.layout = Some(lang);
+                        self.self_switch = Some(lang);
+                        self.expected = None;
+                        vec![Command::SwitchLayout(lang)]
+                    }
                 } else {
                     vec![]
                 }
@@ -296,8 +369,11 @@ impl Controller {
 
     pub fn replace_succeeded(&mut self, lang: Lang) {
         self.replacement_pending = false;
-        self.layout = Some(lang);
-        self.expected = Some((lang, Instant::now()));
+        self.expected = None;
+        if self.layout != Some(lang) {
+            self.self_switch = Some(lang);
+            self.apply_since = Some(Instant::now());
+        }
     }
 
     pub fn replace_failed(&mut self) {

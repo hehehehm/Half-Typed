@@ -132,13 +132,14 @@ mod windows {
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
         PeekMessageW, PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage,
         CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, PM_REMOVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
-        WM_DESTROY, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WM_DESTROY, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows_sys::Win32::Foundation::POINT;
 
     struct Ctx {
         text: Vec<u16>,
     }
+
 
     pub fn paint(gen: u64, text: &str) {
         let mut wide: Vec<u16> = text.encode_utf16().collect();

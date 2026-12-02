@@ -3,7 +3,8 @@ use crate::controller::{Command, Controller, Input};
 use layout_keeper_core::{layout, HotkeyCode, Key, Lang, Replacement};
 use std::cell::RefCell;
 use std::ptr;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, BOOL, HWND, LPARAM, LRESULT, WPARAM, INVALID_HANDLE_VALUE};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, BOOL, HWND, LPARAM, LRESULT, WPARAM, INVALID_HANDLE_VALUE, POINT, RECT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -24,17 +25,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LSHIFT,
     VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RETURN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, HDC, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EnumWindows, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, WINEVENT_OUTOFCONTEXT, FindWindowW, GetAncestor, GetClassNameW, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, GetWindowTextW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
+    IsIconic, IsWindow, IsWindowVisible, GA_ROOT, GUI_CARETBLINKING, GUITHREADINFO, GWL_EXSTYLE, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindowAsync,
+    AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindow, ShowWindowAsync, SW_HIDE,
     TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, SW_RESTORE, SW_SHOW, WH_KEYBOARD_LL,
     WH_MOUSE_LL, WM_APP, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_CLOSE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
+
+static LAST_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const LK_MAGIC: usize = 0x4C4B_5045;
 const WM_LK_FLUSH: u32 = WM_APP + 1;
@@ -510,6 +514,9 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
         }
         return false;
     }
+    if down && user_layout_chord(vk) {
+        st.ctl.user_switched_layout();
+    }
     if !down || is_modifier(vk) {
         return false;
     }
@@ -518,6 +525,10 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
         enqueue(st, input);
         st.word_lang = None;
         return true;
+    }
+    if matches!(vk, 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E) && st.ctl.current_word_len() > 0 {
+        enqueue(st, Input::Key { key: Key::Poison, modifiers: false });
+        return false;
     }
     super::win_secure::poke();
     if super::win_secure::active() {
@@ -1017,7 +1028,9 @@ pub fn run(ctl: Controller) -> Result<(), String> {
 }
 
 pub fn probe() -> (Option<String>, Option<Lang>) {
-    foreground()
+    let hwnd = target_window();
+    note_external(hwnd);
+    foreground_for(hwnd)
 }
 
 pub fn window_title() -> Option<String> {
@@ -1055,13 +1068,182 @@ pub fn type_text(text: &str) -> Result<(), String> {
 }
 
 fn summon_gui() {
+    capture_fill_anchor();
     crate::platform::spawn_settings_gui_vault_popup();
+}
+
+fn note_external(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid != GetCurrentProcessId() && IsWindow(hwnd) != 0 {
+            LAST_HWND.store(hwnd as isize, Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn capture_fill_anchor() {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        note_external(hwnd);
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        let mut pt = POINT { x: 0, y: 0 };
+        let mut near = false;
+        if GetGUIThreadInfo(0, &mut info) != 0 && !info.hwndCaret.is_null() {
+            let r: RECT = info.rcCaret;
+            if r.right > r.left || r.bottom > r.top {
+                pt.x = r.left;
+                pt.y = r.bottom;
+                if ClientToScreen(info.hwndCaret, &mut pt) != 0 {
+                    near = true;
+                }
+            }
+        }
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let mut work = [0i32, 0, 1920, 1080];
+        if !mon.is_null() && GetMonitorInfoW(mon, &mut mi) != 0 {
+            work = [mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom];
+        }
+        if !near {
+            pt.x = work[0] + (work[2] - work[0]) / 2;
+            pt.y = work[1] + (work[3] - work[1]) / 2;
+        }
+        let anchor = crate::platform::FillAnchor {
+            hwnd: hwnd as isize,
+            x: pt.x,
+            y: pt.y,
+            scale: dpi_scale(hwnd),
+            near,
+            work,
+        };
+        crate::platform::write_fill_anchor(&anchor);
+    }
+}
+
+fn dpi_scale(hwnd: HWND) -> f32 {
+    unsafe {
+        let hdc: HDC = GetDC(hwnd);
+        if hdc.is_null() {
+            return 1.0;
+        }
+        let dpi = GetDeviceCaps(hdc, LOGPIXELSX as i32);
+        let _ = ReleaseDC(hwnd, hdc);
+        if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
+    }
+}
+
+pub fn type_into_previous(text: &str, from_popup: bool) -> Result<(), String> {
+    let hwnd = fill_hwnd(from_popup);
+    if hwnd.is_null() {
+        return Err("Не найдено окно, которое было активно.".into());
+    }
+    let hidden = if from_popup { hide_self_windows() } else { Vec::new() };
+    let mut focused = false;
+    for _ in 0..30 {
+        force_foreground(hwnd);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if unsafe { GetForegroundWindow() } == hwnd {
+            focused = true;
+            break;
+        }
+    }
+    if !focused {
+        show_hwnds(&hidden);
+        return Err("Не удалось вернуть фокус в прежнее окно.".into());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    match type_text(text) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            show_hwnds(&hidden);
+            Err(e)
+        }
+    }
+}
+
+fn fill_hwnd(from_popup: bool) -> HWND {
+    let alive = |h: isize| -> HWND {
+        let hwnd = h as HWND;
+        if !hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0 { hwnd } else { std::ptr::null_mut() }
+    };
+    if from_popup {
+        let saved = alive(crate::platform::read_fill_anchor().hwnd);
+        if !saved.is_null() {
+            return saved;
+        }
+    }
+    let mem = alive(LAST_HWND.load(Ordering::Relaxed));
+    if !mem.is_null() {
+        return mem;
+    }
+    alive(crate::platform::read_fill_anchor().hwnd)
+}
+
+struct HideBag {
+    pid: u32,
+    list: *mut Vec<isize>,
+}
+
+unsafe extern "system" fn hide_enum(w: HWND, lp: LPARAM) -> BOOL {
+    let bag = &mut *(lp as *mut HideBag);
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(w, &mut pid);
+    if pid == bag.pid && IsWindowVisible(w) != 0 {
+        ShowWindow(w, SW_HIDE);
+        (*bag.list).push(w as isize);
+    }
+    1
+}
+
+fn hide_self_windows() -> Vec<isize> {
+    let mut list = Vec::new();
+    unsafe {
+        let mut bag = HideBag { pid: GetCurrentProcessId(), list: &mut list };
+        EnumWindows(Some(hide_enum), &mut bag as *mut HideBag as LPARAM);
+    }
+    list
+}
+
+fn show_hwnds(ids: &[isize]) {
+    unsafe {
+        let mut last = std::ptr::null_mut();
+        for &h in ids {
+            let hwnd = h as HWND;
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_SHOW);
+                last = hwnd;
+            }
+        }
+        if !last.is_null() {
+            SetForegroundWindow(last);
+        }
+    }
+}
+
+fn user_layout_chord(vk: u32) -> bool {
+    let alt = key_down(VK_MENU);
+    let ctrl = key_down(VK_CONTROL);
+    let shift = key_down(VK_SHIFT) || matches!(vk, 0x10 | 0xA0 | 0xA1);
+    let win = key_down(VK_LWIN) || key_down(VK_RWIN);
+    let is_shift = matches!(vk, 0x10 | 0xA0 | 0xA1);
+    let is_alt = matches!(vk, 0x12 | 0xA4 | 0xA5);
+    if !ctrl && !win && ((is_shift && alt) || (is_alt && shift)) {
+        return true;
+    }
+    win && !ctrl && !alt && vk == 0x20
 }
 
 fn force_foreground(hwnd: HWND) {
     unsafe {
-        ShowWindowAsync(hwnd, SW_SHOW);
-        ShowWindowAsync(hwnd, SW_RESTORE);
+        if IsIconic(hwnd) != 0 {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+        }
         let fg = GetForegroundWindow();
         let mut _fg_pid = 0u32;
         let fg_tid = GetWindowThreadProcessId(fg, &mut _fg_pid);

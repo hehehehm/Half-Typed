@@ -9,10 +9,10 @@ mod pages;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
-pub use theme::{Palette, TRAY_SIZE, WIN, WIN_MIN};
+pub use theme::{toggle_row as v5_toggle_row, Palette, ACC as V5_ACC, TRAY_SIZE, WIN, WIN_MIN};
 use layout_keeper_core::Boldness;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Correction {
     pub typed: String,
     pub fixed: String,
@@ -59,6 +59,9 @@ pub struct RecoveryUi {
     pub paper: String,
     pub secret: Vec<u8>,
     pub drive: Option<std::path::PathBuf>,
+    pub drive_hold: bool,
+    pub recover_key: Option<std::path::PathBuf>,
+    pub recover_file_mode: bool,
     pub generated: bool,
     pub recover_step: u8,
     pub recover_pin: String,
@@ -81,6 +84,9 @@ impl Default for RecoveryUi {
             paper: String::new(),
             secret: Vec::new(),
             drive: None,
+            drive_hold: false,
+            recover_key: None,
+            recover_file_mode: true,
             generated: false,
             recover_step: 0,
             recover_pin: String::new(),
@@ -127,6 +133,14 @@ pub struct Ui5 {
     pub copies_dismissed: bool,
     pub tray_open: bool,
     pub vault_search: String,
+    pub popup_sel: usize,
+    pub popup_ticks: u8,
+    pub search_focus: bool,
+    pub popup_recover: bool,
+    pub popup_mode: u8,
+    pub search_open: bool,
+    pub master_unlock: bool,
+    pub copy_note: String,
     pub altgr_note: Option<String>,
 }
 
@@ -145,6 +159,14 @@ impl Default for Ui5 {
             copies_dismissed: false,
             tray_open: false,
             vault_search: String::new(),
+            popup_sel: 0,
+            popup_ticks: 0,
+            search_focus: true,
+            popup_recover: false,
+            popup_mode: 0,
+            search_open: false,
+            master_unlock: false,
+            copy_note: String::new(),
             altgr_note: None,
         }
     }
@@ -160,15 +182,6 @@ impl Ui5 {
             self.recovery.generated = true;
         }
     }
-}
-
-pub fn sample_corrections() -> Vec<Correction> {
-    vec![
-        Correction { typed: "ghbdtn".into(), fixed: "привет".into(), app: "Текстовый редактор".into(), undone: false },
-        Correction { typed: "уладит".into(), fixed: "аудит".into(), app: "Почта".into(), undone: false },
-        Correction { typed: "ntcn".into(), fixed: "тест".into(), app: "Терминал".into(), undone: true },
-        Correction { typed: "ыщьу".into(), fixed: "some".into(), app: "Браузер".into(), undone: false },
-    ]
 }
 
 pub fn needs_permission_step() -> bool {

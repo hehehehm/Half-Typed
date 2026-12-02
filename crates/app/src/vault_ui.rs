@@ -57,6 +57,9 @@ pub struct VaultUi {
     pub(crate) confirm_delete: Option<(bool, usize)>,
     last_activity: Instant,
     fill_result: Arc<Mutex<Option<String>>>,
+    session_checked: bool,
+    session_held: bool,
+    pub pin_draft: String,
 }
 
 fn wipe(s: &mut String) {
@@ -76,6 +79,99 @@ impl VaultUi {
             confirm_delete: None,
             last_activity: Instant::now(),
             fill_result: Arc::new(Mutex::new(None)),
+            session_checked: false,
+            session_held: false,
+            pin_draft: String::new(),
+        }
+    }
+
+    pub fn adopt_session(&mut self) {
+        if self.vault.is_some() {
+            return;
+        }
+        if let Some(k) = crate::session::load() {
+            if let Ok(v) = Vault::open_with_key(&self.path, k) {
+                self.vault = Some(v);
+                self.session_held = true;
+                self.session_checked = true;
+                self.msg.clear();
+            }
+        }
+    }
+
+    pub fn watch_session(&mut self) {
+        if self.session_held && self.vault.is_some() && !crate::session::present() {
+            self.vault = None;
+            self.session_held = false;
+            self.edit = Edit::None;
+            self.reveal = None;
+            self.msg.clear();
+        }
+    }
+
+    pub fn pin_ready(&self) -> bool {
+        crate::session::pin_path().is_file() && crate::session::pin_tries() < 5
+    }
+
+    pub fn save_pin(&mut self, pin: &str) -> bool {
+        let digits = pin.chars().filter(|c| c.is_ascii_digit()).count();
+        if !(4..=8).contains(&digits) {
+            self.msg = "PIN — от 4 до 8 цифр.".into();
+            return false;
+        }
+        let Some(v) = &self.vault else { return false };
+        match Vault::wrap_with_pin(pin, &v.key_bytes()) {
+            Ok(blob) => {
+                let p = crate::session::pin_path();
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                if std::fs::write(p, blob).is_ok() {
+                    crate::session::pin_reset();
+                    self.msg.clear();
+                    self.pin_draft.clear();
+                    true
+                } else {
+                    self.msg = "Не удалось сохранить PIN.".into();
+                    false
+                }
+            }
+            Err(_) => {
+                self.msg = "Не удалось сохранить PIN.".into();
+                false
+            }
+        }
+    }
+
+    pub fn clear_pin(&mut self) {
+        let _ = std::fs::remove_file(crate::session::pin_path());
+        crate::session::pin_reset();
+    }
+
+    pub fn unlock_pin(&mut self, pin: &str) -> bool {
+        let Ok(blob) = std::fs::read(crate::session::pin_path()) else { return false };
+        match Vault::unwrap_with_pin(pin, &blob) {
+            Ok(key) => match Vault::open_with_key(&self.path, key) {
+                Ok(v) => {
+                    self.set_unlocked(v);
+                    crate::session::pin_reset();
+                    true
+                }
+                Err(_) => {
+                    crate::session::pin_fail();
+                    self.msg = "PIN не подошёл.".into();
+                    false
+                }
+            },
+            Err(_) => {
+                crate::session::pin_fail();
+                self.msg = if crate::session::pin_tries() >= 5 {
+                    "Слишком много попыток. Нужен мастер-пароль.".into()
+                } else {
+                    "PIN не подошёл.".into()
+                };
+                false
+            }
         }
     }
 
@@ -126,6 +222,9 @@ impl VaultUi {
     }
 
     pub fn set_unlocked(&mut self, v: Vault) {
+        crate::session::store(&v.key_bytes());
+        self.session_held = true;
+        self.session_checked = true;
         self.vault = Some(v);
         self.msg.clear();
         self.last_activity = Instant::now();
@@ -135,6 +234,7 @@ impl VaultUi {
         if let Some(v) = self.vault.as_mut() {
             if v.change_password(password).is_ok() {
                 let _ = v.save(&self.path);
+                crate::session::store(&v.key_bytes());
             }
         }
     }
@@ -167,6 +267,8 @@ impl VaultUi {
         self.edit = Edit::None;
         self.reveal = None;
         self.confirm_delete = None;
+        self.session_held = false;
+        crate::session::clear();
         wipe(&mut self.pw1);
         wipe(&mut self.pw2);
     }
@@ -176,11 +278,9 @@ impl VaultUi {
         if active {
             self.last_activity = Instant::now();
         }
-        let limit = Duration::from_secs(60 * idle_minutes.clamp(1, 120) as u64);
-        if self.vault.is_some() && self.last_activity.elapsed() > limit {
-            self.lock();
-            self.msg = "Сейф заблокирован после бездействия.".into();
-        }
+        let _ = idle_minutes;
+        self.adopt_session();
+        self.watch_session();
         if let Some(r) = self.fill_result.lock().ok().and_then(|mut g| g.take()) {
             self.msg = r;
         }
@@ -195,37 +295,21 @@ impl VaultUi {
         }
     }
 
-    pub(crate) fn fill(&mut self, ctx: &egui::Context, target: Option<String>, text: Zeroizing<String>) {
+    pub(crate) fn fill(&mut self, _ctx: &egui::Context, text: Zeroizing<String>, popup: bool) -> bool {
         if text.is_empty() {
             self.msg = "Поле пустое — нечего подставлять.".into();
-            return;
+            return false;
         }
-        crate::gui::hide_window(ctx);
-        self.msg = "Подставляю…".into();
-        let out = self.fill_result.clone();
-        let ctx2 = ctx.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(700));
-            let (app, _) = platform::probe();
-            let res = match app {
-                None => "Не удалось определить активное окно — ничего не набрано.".to_string(),
-                Some(a) if crate::gui::is_self(&a) => {
-                    "Активно окно Typed — ничего не набрано. Переключитесь в нужное поле.".into()
-                }
-                Some(a) if target.as_deref().is_some_and(|t| t != a) => {
-                    "Фокус не в том приложении — ничего не набрано.".into()
-                }
-                Some(_) => match platform::type_text(&text) {
-                    Ok(()) => "Подставлено в активное окно.".into(),
-                    Err(e) => format!("Не удалось подставить: {e}"),
-                },
-            };
-            drop(text);
-            if let Ok(mut g) = out.lock() {
-                *g = Some(res);
+        match platform::type_into_previous(&text, popup) {
+            Ok(()) => {
+                self.msg.clear();
+                true
             }
-            ctx2.request_repaint();
-        });
+            Err(e) => {
+                self.msg = e;
+                false
+            }
+        }
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, focus_app: Option<String>, idle_minutes: &mut u32) -> bool {
@@ -429,16 +513,16 @@ impl VaultUi {
                 "show" => self.reveal = Some(i),
                 "hide" => self.reveal = None,
                 "both" => {
-                    let t = Zeroizing::new(format!("{}	{}", l.username, l.password));
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let t = Zeroizing::new(format!("{}\t{}", l.username, l.password));
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "pass" => {
                     let t = Zeroizing::new(l.password.clone());
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "user" => {
                     let t = Zeroizing::new(l.username.clone());
-                    self.fill(&ctx, focus_app.clone(), t)
+                    let _ = self.fill(&ctx, t, false);
                 }
                 "edit" => self.edit = Edit::Login(Some(i), l.clone()),
                 "del" => self.confirm_delete = Some((true, i)),
@@ -467,7 +551,7 @@ impl VaultUi {
                             egui::Color32::TRANSPARENT,
                             |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(&c.label).color(t.ink)).truncate()).on_hover_text(&c.label);
-                                ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", c.masked(), c.expiry)).monospace().color(t.muted)).truncate());
+                                ui.add(egui::Label::new(egui::RichText::new(format!("{} · {}", c.masked(), c.expiry)).monospace().color(t.muted)).truncate());
                             },
                             |ui| {
                                 if crate::icons::delete_icon_button(ui).clicked() {
@@ -514,7 +598,7 @@ impl VaultUi {
                 _ => None,
             };
             if let Some(t) = text {
-                self.fill(&ctx, focus_app.clone(), Zeroizing::new(t));
+                let _ = self.fill(&ctx, Zeroizing::new(t), false);
             }
         }
 
@@ -573,7 +657,10 @@ impl VaultUi {
                     row(ui, "Название", "", &mut l.label, false);
                     row(ui, "Логин", "", &mut l.username, false);
                     row(ui, "Пароль", "", &mut l.password, true);
-                    row(ui, "Приложение", "Фрагмент пути или адреса для подсветки", &mut l.app_match, false);
+                    row(ui, "Приложение", "Фрагмент пути для подсветки", &mut l.app_match, false);
+                    row(ui, "Адрес сайта", "Домен, например mail.example.com", &mut l.domain, false);
+                    row(ui, "Заголовок окна", "Необязательный фрагмент. Сохраняется только если вы его вписали.", &mut l.title_match, false);
+                    ui.add_space(st::GAP);
                     let c = st::cur(ui).muted;
                     ui.label(egui::RichText::new("Заметки").small().color(c));
                     ui.add(egui::TextEdit::multiline(&mut l.notes).desired_rows(2).desired_width(f32::INFINITY));
@@ -604,12 +691,15 @@ impl VaultUi {
         }
         let v = self.vault.as_mut().unwrap();
         match edit {
-            Edit::Login(idx, l) => {
+            Edit::Login(idx, mut l) => {
                 if l.label.trim().is_empty() && l.username.trim().is_empty() {
                     self.msg = "Укажите название или имя пользователя.".into();
                     self.edit = Edit::Login(idx, l);
                     return;
                 }
+                l.domain = layout_keeper_core::vault::clean_domain(&l.domain);
+                l.title_match = l.title_match.trim().to_string();
+                l.app_match = l.app_match.trim().to_string();
                 match idx {
                     Some(i) if i < v.data.logins.len() => v.data.logins[i] = l,
                     _ => v.data.logins.push(l),

@@ -52,6 +52,7 @@ pub enum Key {
     Backspace,
     Boundary(char),
     Reset,
+    Poison,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +124,7 @@ pub struct Engine {
     last: Option<Done>,
     learned: Vec<Learned>,
     nudge: Option<Lang>,
+    tainted: bool,
 }
 
 fn script(c: char) -> Option<Lang> {
@@ -232,12 +234,19 @@ impl Engine {
         self.run.clear();
     }
 
+    pub fn poison(&mut self) {
+        self.live = Live::Dead;
+        self.switched = None;
+        self.tainted = true;
+    }
+
     fn clear_word(&mut self) {
         self.keys.clear();
         self.shown.clear();
         self.live = Live::Wait;
         self.switched = None;
         self.word_main = None;
+        self.tainted = false;
     }
 
     pub fn take_layout_nudge(&mut self) -> Option<Lang> {
@@ -381,6 +390,10 @@ impl Engine {
                 self.reset();
                 None
             }
+            Key::Poison => {
+                self.poison();
+                None
+            }
             Key::Backspace => self.backspace(),
             Key::Boundary(c) => self.finish(c, matches!(c, '\n' | '\t' | '\r')),
             Key::Char(c) => self.char_in(c),
@@ -423,6 +436,7 @@ impl Engine {
                 }
                 self.word_main = self.keys.first().map(|s| s.t);
                 self.live = Live::Dead;
+                self.tainted = true;
             }
         }
         None
@@ -434,6 +448,13 @@ impl Engine {
         let main = self.main_for(t);
         if !self.is_token_char(s, main) {
             return self.finish(c, false);
+        }
+        if self.tainted {
+            self.live = Live::Dead;
+            self.switched = None;
+            self.keys.push(s);
+            self.shown.push(c);
+            return None;
         }
         if self.keys.is_empty() {
             self.word_main = Some(main);
@@ -543,7 +564,7 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) {
+            if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) {
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
                     None => vec![main, back],
@@ -570,6 +591,12 @@ impl Engine {
     }
 
     fn finish(&mut self, b: char, swallowed: bool) -> Option<Replacement> {
+        if self.tainted {
+            let shown: String = self.shown.iter().collect();
+            self.tainted = false;
+            self.close(shown, b.to_string(), None, b);
+            return None;
+        }
         let tb = self.stroke_lang(b);
         let bs = Stroke { c: b, t: tb };
         let plain = b.is_whitespace() || b.is_control();

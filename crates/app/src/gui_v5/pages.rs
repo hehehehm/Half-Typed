@@ -18,8 +18,8 @@ impl App {
             ui.add_space(10.0);
             let n_prog = self.cfg.apps.len();
             let n_exc = self.cfg.exception_apps.len();
-            let lab_p = format!("Программы  {n_prog}");
-            let lab_e = format!("Исключения  {n_exc}");
+            let lab_p = format!("Программы {n_prog}");
+            let lab_e = format!("Исключения {n_exc}");
             let mut pane = self.apps_pane;
             if theme::segment(ui, pal, &mut pane, &[(AppsPane::Programs, lab_p.as_str()), (AppsPane::Exceptions, lab_e.as_str())]) {
                 self.apps_pane = pane;
@@ -246,14 +246,6 @@ impl App {
                     changed |= theme::toggle(ui, pal, &mut self.cfg.fix_typos);
                 });
             });
-            ui.add_space(4.0);
-            if settings_toggle_row(ui, pal, "Светлая тема", &mut self.cfg.light_theme) {
-                changed = true;
-            }
-            ui.add_space(2.0);
-            if self.wallpaper_row(ui) {
-                changed = true;
-            }
         });
         ui.add_space(10.0);
         theme::card(ui, pal, |ui| {
@@ -272,6 +264,14 @@ impl App {
         ui.add_space(10.0);
         theme::card(ui, pal, |ui| {
             ui.label(egui::RichText::new("Оформление").size(16.0).strong().color(pal.ink));
+            ui.add_space(8.0);
+            if settings_toggle_row(ui, pal, "Светлая тема", &mut self.cfg.light_theme) {
+                changed = true;
+            }
+            ui.add_space(8.0);
+            if self.wallpaper_row(ui) {
+                changed = true;
+            }
             ui.add_space(8.0);
             #[cfg(windows)]
             {
@@ -524,6 +524,7 @@ impl App {
                     let l = &v.data.logins[i];
                     let revealed = self.vault.reveal == Some(i);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         if is_match(i) {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
                             ui.painter().circle_filled(r.center(), 4.0, pal.acc);
@@ -534,7 +535,8 @@ impl App {
                             ui.label(egui::RichText::new(&l.password).size(13.0).monospace().color(pal.ink));
                         }
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                         if theme::primary(ui, pal, "Логин").clicked() {
                             action = Some((i, "both"));
                         }
@@ -590,10 +592,12 @@ impl App {
                     }
                     let c = &v.data.cards[i];
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         ui.label(egui::RichText::new(&c.label).size(14.0).color(pal.ink));
-                        ui.label(egui::RichText::new(format!("{}  {}", c.masked(), c.expiry)).size(13.0).monospace().color(pal.mutd));
+                        ui.label(egui::RichText::new(format!("{} · {}", c.masked(), c.expiry)).size(13.0).monospace().color(pal.mutd));
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                         if theme::primary(ui, pal, "Номер").clicked() {
                             caction = Some((i, "num"));
                         }
@@ -671,32 +675,32 @@ impl App {
             ui.add_space(8.0);
             match &mut self.vault.edit {
                 Edit::Login(_, l) => {
-                    ui.label(egui::RichText::new("Название").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Название");
                     theme::field(ui, pal, &mut l.label, "", false);
-                    ui.label(egui::RichText::new("Логин").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Логин");
                     theme::field(ui, pal, &mut l.username, "", false);
-                    ui.label(egui::RichText::new("Пароль").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Пароль");
                     theme::field(ui, pal, &mut l.password, "", true);
-                    ui.label(egui::RichText::new("Приложение").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Приложение");
                     theme::field(ui, pal, &mut l.app_match, "фрагмент пути", false);
-                    ui.label(egui::RichText::new("Адрес сайта").size(12.0).color(pal.mutd));
-                    theme::field(ui, pal, &mut l.domain, "например, mail.example.com", false);
-                    ui.label(egui::RichText::new("Заголовок окна").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Адрес сайта");
+                    theme::field(ui, pal, &mut l.domain, "mail.example.com", false);
+                    theme::caption(ui, pal, "Заголовок окна");
                     theme::field(ui, pal, &mut l.title_match, "фрагмент заголовка, необязательно", false);
-                    ui.label(egui::RichText::new("Заголовок окна может содержать темы писем и имена файлов. Он хранится только в сейфе и только если вы его вписали.").size(11.0).color(pal.mutd));
-                    ui.label(egui::RichText::new("Заметки").size(12.0).color(pal.mutd));
+                    ui.label(egui::RichText::new("Заголовок хранится в сейфе только если вы его вписали. Адрес и заголовок не пишутся в журнал.").size(11.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Заметки");
                     ui.add(egui::TextEdit::multiline(&mut l.notes).desired_rows(2).desired_width(f32::INFINITY));
                 }
                 Edit::Card(_, c) => {
-                    ui.label(egui::RichText::new("Название").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Название");
                     theme::field(ui, pal, &mut c.label, "", false);
-                    ui.label(egui::RichText::new("Номер").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Номер");
                     theme::field(ui, pal, &mut c.number, "", true);
-                    ui.label(egui::RichText::new("ММ/ГГ").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "ММ/ГГ");
                     theme::field(ui, pal, &mut c.expiry, "", false);
-                    ui.label(egui::RichText::new("Владелец").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "Владелец");
                     theme::field(ui, pal, &mut c.holder, "", false);
-                    ui.label(egui::RichText::new("CVC").size(12.0).color(pal.mutd));
+                    theme::caption(ui, pal, "CVC");
                     theme::field(ui, pal, &mut c.cvc, "", true);
                 }
                 Edit::None => {}
@@ -724,12 +728,15 @@ impl App {
         let edit = std::mem::replace(&mut self.vault.edit, Edit::None);
         let Some(v) = self.vault.vault.as_mut() else { return };
         match edit {
-            Edit::Login(idx, l) => {
+            Edit::Login(idx, mut l) => {
                 if l.label.trim().is_empty() && l.username.trim().is_empty() {
                     self.vault.msg = "Укажите название или имя пользователя.".into();
                     self.vault.edit = Edit::Login(idx, l);
                     return;
                 }
+                l.domain = layout_keeper_core::vault::clean_domain(&l.domain);
+                l.title_match = l.title_match.trim().to_string();
+                l.app_match = l.app_match.trim().to_string();
                 match idx {
                     Some(i) if i < v.data.logins.len() => v.data.logins[i] = l,
                     _ => v.data.logins.push(l),
@@ -758,7 +765,23 @@ impl App {
     }
 
     pub(super) fn vault_popup_v5(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
+        let close = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if close {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         theme::card(ui, pal, |ui| {
+            if !self.vault.path.exists() {
+                ui.label(egui::RichText::new("Сейф ещё не создан").size(16.0).strong().color(pal.ink));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Создайте мастер-пароль в основном окне. Подстановка начнётся после этого.").size(13.0).color(pal.mutd));
+                ui.add_space(8.0);
+                if theme::primary(ui, pal, "Создать сейф").clicked() {
+                    crate::platform::spawn_settings_gui_vault();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                return;
+            }
             if !self.vault.is_unlocked() {
                 ui.label(egui::RichText::new("Сейф заперт").size(16.0).strong().color(pal.ink));
                 ui.add_space(6.0);
@@ -767,24 +790,34 @@ impl App {
                 if theme::primary(ui, pal, "Открыть").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.submit_vault_lock_form();
                 }
+                if !self.vault.msg.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(&self.vault.msg).size(13.0).color(pal.warn));
+                }
                 if theme::link(ui, pal, "Открыть ключом восстановления").clicked() {
                     crate::platform::spawn_settings_gui_vault();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 return;
             }
-            let mut q = String::new();
-            let _ = q;
-            ui.horizontal(|ui| {
+            let search = ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("⌕").size(14.0).color(pal.mutd));
-                theme::field(ui, pal, &mut self.v5.vault_search, "поиск", false);
+                let r = theme::field(ui, pal, &mut self.v5.vault_search, "поиск", false);
                 ui.label(egui::RichText::new(super::summon_label()).size(12.0).color(pal.mutd));
-            });
+                r
+            }).inner;
+            if search.changed() {
+                self.v5.popup_sel = 0;
+            }
             ui.add_space(8.0);
             let q = self.v5.vault_search.to_lowercase();
             let app = focus.app.clone();
             let ctx = ui.ctx().clone();
-            let mut pick: Option<(String, String)> = None;
+            enum Row {
+                Login(u8, usize),
+                Card(usize),
+            }
+            let mut rows: Vec<Row> = Vec::new();
             if let Some(v) = self.vault.unlocked_vault() {
                 let mut order: Vec<(u8, usize)> = Vec::new();
                 for (i, l) in v.data.logins.iter().enumerate() {
@@ -795,40 +828,80 @@ impl App {
                     order.push((l.rank(app.as_deref(), focus.title.as_deref(), focus.domain.as_deref()), i));
                 }
                 order.sort_by_key(|&(r, i)| (std::cmp::Reverse(r), i));
-                let mut group: Option<u8> = None;
                 for (r, i) in order {
-                    let l = &v.data.logins[i];
-                    if group != Some(r) {
-                        let head = match r {
-                            2 => "Для этого сайта",
-                            1 => "Для этой программы",
-                            _ => "Остальные",
-                        };
-                        ui.label(egui::RichText::new(head).size(12.0).color(pal.mutd));
-                        group = Some(r);
-                    }
-                    let for_app = r > 0;
-                    let r = ui.allocate_response(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
-                    if for_app {
-                        ui.painter().rect_filled(r.rect, 6.0, pal.acc_soft);
-                    }
-                    ui.painter().text(r.rect.left_top() + Vec2::new(10.0, 8.0), egui::Align2::LEFT_TOP, &l.label, theme::font(14.0), pal.ink);
-                    ui.painter().text(r.rect.left_top() + Vec2::new(10.0, 24.0), egui::Align2::LEFT_TOP, &l.username, theme::font(12.0), pal.mutd);
-                    ui.painter().text(r.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, "Логин", theme::font(13.0), pal.mutd);
-                    if r.clicked() {
-                        pick = Some((l.username.clone(), l.password.clone()));
-                    }
+                    rows.push(Row::Login(r, i));
                 }
-                for c in &v.data.cards {
+                for (i, c) in v.data.cards.iter().enumerate() {
                     let blob = format!("{} {}", c.label, c.number).to_lowercase();
                     if !q.is_empty() && !blob.contains(&q) {
                         continue;
                     }
-                    let r = ui.allocate_response(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
-                    ui.painter().text(r.rect.left_top() + Vec2::new(10.0, 8.0), egui::Align2::LEFT_TOP, &format!("Карта · {}", c.label), theme::font(14.0), pal.ink);
-                    ui.painter().text(r.rect.left_top() + Vec2::new(10.0, 24.0), egui::Align2::LEFT_TOP, &c.masked(), theme::font(12.0), pal.mutd);
-                    if r.clicked() {
-                        pick = Some((c.number.chars().filter(|ch| ch.is_ascii_digit()).collect(), String::new()));
+                    rows.push(Row::Card(i));
+                }
+            }
+            let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+            let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+            let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if !rows.is_empty() {
+                if down {
+                    self.v5.popup_sel = (self.v5.popup_sel + 1).min(rows.len() - 1);
+                }
+                if up {
+                    self.v5.popup_sel = self.v5.popup_sel.saturating_sub(1);
+                }
+                if self.v5.popup_sel >= rows.len() {
+                    self.v5.popup_sel = 0;
+                }
+            }
+            let mut pick: Option<(String, String)> = None;
+            if rows.is_empty() {
+                ui.label(egui::RichText::new(if q.is_empty() { "В сейфе пока нет записей." } else { "Ничего не найдено." }).size(13.0).color(pal.mutd));
+            }
+            let mut group: Option<u8> = None;
+            if let Some(v) = self.vault.unlocked_vault() {
+                for (n, row) in rows.iter().enumerate() {
+                    let (rank, title, sub, kind) = match row {
+                        Row::Login(r, i) => {
+                            let l = &v.data.logins[*i];
+                            (*r, l.label.clone(), l.username.clone(), "Логин")
+                        }
+                        Row::Card(i) => {
+                            let c = &v.data.cards[*i];
+                            (0, format!("Карта · {}", c.label), c.masked(), "Номер")
+                        }
+                    };
+                    if group != Some(rank) {
+                        let head = match rank {
+                            2 => "Программа и сайт",
+                            1 => "Эта программа",
+                            _ => "Остальные",
+                        };
+                        ui.label(egui::RichText::new(head).size(12.0).color(pal.mutd));
+                        group = Some(rank);
+                    }
+                    let resp = ui.allocate_response(Vec2::new(ui.available_width(), 44.0), egui::Sense::click());
+                    if n == self.v5.popup_sel || rank > 0 {
+                        ui.painter().rect_filled(resp.rect, 6.0, pal.acc_soft);
+                    }
+                    if n == self.v5.popup_sel {
+                        ui.painter().rect_stroke(resp.rect, 6.0, Stroke::new(1.0, pal.acc));
+                    }
+                    ui.painter().text(resp.rect.left_top() + Vec2::new(10.0, 8.0), egui::Align2::LEFT_TOP, &title, theme::font(14.0), pal.ink);
+                    ui.painter().text(resp.rect.left_top() + Vec2::new(10.0, 24.0), egui::Align2::LEFT_TOP, &sub, theme::font(12.0), pal.mutd);
+                    ui.painter().text(resp.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, kind, theme::font(13.0), pal.mutd);
+                    let chosen = resp.clicked() || (enter && n == self.v5.popup_sel);
+                    if chosen {
+                        self.v5.popup_sel = n;
+                        pick = Some(match row {
+                            Row::Login(_, i) => {
+                                let l = &v.data.logins[*i];
+                                (l.username.clone(), l.password.clone())
+                            }
+                            Row::Card(i) => {
+                                let c = &v.data.cards[*i];
+                                (c.number.chars().filter(|ch| ch.is_ascii_digit()).collect(), String::new())
+                            }
+                        });
                     }
                 }
             }
@@ -838,8 +911,8 @@ impl App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("↑ ↓ выбрать   Enter вставить   Esc закрыть").size(12.0).color(pal.mutd));
-            ui.label(egui::RichText::new("Вставка вводом в поле, без буфера обмена.").size(12.0).color(pal.mutd));
+            ui.label(egui::RichText::new("↑↓ выбрать · Enter вставить · Esc закрыть").size(12.0).color(pal.mutd));
+            ui.label(egui::RichText::new("Вставка только по вашему действию, вводом в поле, без буфера обмена.").size(12.0).color(pal.mutd));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if theme::link(ui, pal, "Открыть сейф").clicked() {

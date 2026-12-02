@@ -467,7 +467,7 @@ impl VaultUi {
                             egui::Color32::TRANSPARENT,
                             |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(&c.label).color(t.ink)).truncate()).on_hover_text(&c.label);
-                                ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", c.masked(), c.expiry)).monospace().color(t.muted)).truncate());
+                                ui.add(egui::Label::new(egui::RichText::new(format!("{} · {}", c.masked(), c.expiry)).monospace().color(t.muted)).truncate());
                             },
                             |ui| {
                                 if crate::icons::delete_icon_button(ui).clicked() {
@@ -573,7 +573,10 @@ impl VaultUi {
                     row(ui, "Название", "", &mut l.label, false);
                     row(ui, "Логин", "", &mut l.username, false);
                     row(ui, "Пароль", "", &mut l.password, true);
-                    row(ui, "Приложение", "Фрагмент пути или адреса для подсветки", &mut l.app_match, false);
+                    row(ui, "Приложение", "Фрагмент пути для подсветки", &mut l.app_match, false);
+                    row(ui, "Адрес сайта", "Домен, например mail.example.com", &mut l.domain, false);
+                    row(ui, "Заголовок окна", "Необязательный фрагмент. Сохраняется только если вы его вписали.", &mut l.title_match, false);
+                    ui.add_space(st::GAP);
                     let c = st::cur(ui).muted;
                     ui.label(egui::RichText::new("Заметки").small().color(c));
                     ui.add(egui::TextEdit::multiline(&mut l.notes).desired_rows(2).desired_width(f32::INFINITY));
@@ -604,12 +607,15 @@ impl VaultUi {
         }
         let v = self.vault.as_mut().unwrap();
         match edit {
-            Edit::Login(idx, l) => {
+            Edit::Login(idx, mut l) => {
                 if l.label.trim().is_empty() && l.username.trim().is_empty() {
                     self.msg = "Укажите название или имя пользователя.".into();
                     self.edit = Edit::Login(idx, l);
                     return;
                 }
+                l.domain = layout_keeper_core::vault::clean_domain(&l.domain);
+                l.title_match = l.title_match.trim().to_string();
+                l.app_match = l.app_match.trim().to_string();
                 match idx {
                     Some(i) if i < v.data.logins.len() => v.data.logins[i] = l,
                     _ => v.data.logins.push(l),

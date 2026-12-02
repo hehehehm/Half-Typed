@@ -168,6 +168,7 @@ fn parse_bitwarden_json(data: &str) -> Preview {
                 l.username = json_str(&login_obj, "username").unwrap_or_default();
                 l.password = json_str(&login_obj, "password").unwrap_or_default();
                 l.notes = notes;
+                l.domain = layout_keeper_core::vault::clean_domain(&json_str(&login_obj, "uri").unwrap_or_default());
                 if let Some(totp) = json_str(&login_obj, "totp") {
                     if !totp.is_empty() {
                         append_totp(&mut l.notes, &totp);
@@ -195,7 +196,11 @@ fn parse_bitwarden_json(data: &str) -> Preview {
 
 fn format_exp(m: Option<String>, y: Option<String>) -> String {
     match (m, y) {
-        (Some(m), Some(y)) => format!("{m:0>2}/{y}"),
+        (Some(m), Some(y)) => {
+            let y = y.trim();
+            let y = if y.len() >= 2 { &y[y.len() - 2..] } else { y };
+            format!("{m:0>2}/{y}")
+        }
         _ => String::new(),
     }
 }

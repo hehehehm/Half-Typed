@@ -92,7 +92,7 @@ pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
         egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).size(14.0))
             .fill(pal.acc)
             .rounding(Rounding::same(BTN_R))
-            .min_size(Vec2::new(120.0, ROW)),
+            .min_size(Vec2::new(0.0, ROW)),
     );
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -106,7 +106,7 @@ pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
             .fill(pal.card)
             .stroke(Stroke::new(1.0, pal.line))
             .rounding(Rounding::same(BTN_R))
-            .min_size(Vec2::new(120.0, ROW)),
+            .min_size(Vec2::new(0.0, ROW)),
     );
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -196,6 +196,11 @@ pub fn toggle(ui: &mut Ui, pal: Palette, on: &mut bool) -> bool {
     } else {
         false
     }
+}
+
+pub fn caption(ui: &mut Ui, pal: Palette, text: &str) {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(text).size(12.0).color(pal.mutd));
 }
 
 pub fn field(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secret: bool) -> egui::Response {

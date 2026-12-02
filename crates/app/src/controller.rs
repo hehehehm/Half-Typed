@@ -72,7 +72,11 @@ impl Controller {
     }
 
     pub fn take_last_correction(&mut self) -> Option<(String, String)> {
-        self.last_correction.take()
+        let pair = self.last_correction.take()?;
+        let app = self.app.as_deref().unwrap_or("");
+        let name = crate::icons::basename(app);
+        crate::recent::record(if name.is_empty() { "—" } else { name }, &pair.0, &pair.1);
+        Some(pair)
     }
 
     pub fn undo_hotkey(&self) -> Hotkey {

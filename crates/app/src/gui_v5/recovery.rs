@@ -194,3 +194,25 @@ pub fn rec_path_next_to(vault: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub const KEY_FILE_NAME: &str = "Typed-ключ.rec";
+pub const CODE_FILE_NAME: &str = "Typed-код.txt";
+
+pub fn write_code(key_path: &std::path::Path, paper: &str) -> std::io::Result<()> {
+    if let Some(dir) = key_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(key_path.with_file_name(CODE_FILE_NAME), paper)
+}
+
+pub fn read_code_near(key_path: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(key_path.with_file_name(CODE_FILE_NAME)).ok()?;
+    let t = s.trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+pub fn resolve_key(picked: &std::path::Path) -> std::path::PathBuf {
+    if picked.is_dir() {
+        picked.join(KEY_FILE_NAME)
+    } else {
+        picked.to_path_buf()
+    }
+}

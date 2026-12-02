@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 layout_keeper_core = { path = "../core" }
 zeroize = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 log = "0.4"
 env_logger = "0.11"
 eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
@@ -45,6 +47,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Com",
   "Win32_System_Environment",
+  "Win32_System_Time",
 ] }
 
 [target.'cfg(unix)'.dependencies]

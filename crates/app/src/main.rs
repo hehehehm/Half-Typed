@@ -21,6 +21,7 @@ mod icons;
 mod logos;
 mod overlay;
 mod platform;
+mod recent;
 mod selection;
 mod tray;
 mod ui_style;

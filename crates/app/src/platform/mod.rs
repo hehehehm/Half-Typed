@@ -96,11 +96,15 @@ fn domain_like(token: &str) -> Option<String> {
     (ok && ZONES.contains(&zone) && labels[labels.len() - 2].chars().any(|c| c.is_ascii_alphabetic())).then_some(d)
 }
 
-pub fn domain_from_title(app: Option<&str>, title: Option<&str>) -> Option<String> {
-    let app = app?.to_lowercase();
+fn is_browser(app: Option<&str>) -> bool {
+    let app = app.unwrap_or("").to_lowercase();
     let name = app.rsplit(['/', '\\']).next().unwrap_or(&app).to_string();
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
-    if !BROWSERS.contains(&stem) {
+    BROWSERS.contains(&stem)
+}
+
+pub fn domain_from_title(app: Option<&str>, title: Option<&str>) -> Option<String> {
+    if !is_browser(app) {
         return None;
     }
     let mut found: Vec<String> = Vec::new();
@@ -122,8 +126,22 @@ pub struct Place {
 
 pub fn place_for(app: Option<&str>) -> Place {
     let title = window_title();
-    let domain = domain_from_title(app, title.as_deref());
+    let domain = read_browser_domain(app).or_else(|| domain_from_title(app, title.as_deref()));
     Place { title, domain }
+}
+
+fn read_browser_domain(app: Option<&str>) -> Option<String> {
+    if !is_browser(app) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        return win_secure::browser_domain();
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 fn vault_request_path() -> std::path::PathBuf {

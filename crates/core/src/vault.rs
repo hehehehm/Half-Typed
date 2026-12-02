@@ -81,15 +81,17 @@ impl Login {
 
     pub fn rank(&self, app: Option<&str>, title: Option<&str>, domain: Option<&str>) -> u8 {
         let app_ok = app.is_some_and(|a| self.matches_app(a));
-        let site = domain.is_some_and(|d| self.matches_domain(d)) || title.is_some_and(|t| self.matches_title(t));
-        if site && (app_ok || self.app_match.trim().is_empty()) {
-            return 2;
+        let domain_ok = domain.is_some_and(|d| self.matches_domain(d));
+        let title_ok = domain.is_none() && title.is_some_and(|t| self.matches_title(t));
+        let site_ok = domain_ok || title_ok;
+        let site_conflict = !clean_domain(&self.domain).is_empty() && domain.is_some_and(|d| !self.matches_domain(d));
+        if app_ok && site_ok {
+            2
+        } else if app_ok && !site_conflict {
+            1
+        } else {
+            0
         }
-        let other_site = !clean_domain(&self.domain).is_empty() && domain.is_some_and(|d| !clean_domain(d).is_empty());
-        if app_ok && !other_site {
-            return 1;
-        }
-        0
     }
 }
 

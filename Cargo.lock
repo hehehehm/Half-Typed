@@ -1509,6 +1509,8 @@ dependencies = [
  "log",
  "png",
  "qrcodegen",
+ "serde",
+ "serde_json",
  "windows-sys 0.59.0",
  "winres",
  "x11-dl",

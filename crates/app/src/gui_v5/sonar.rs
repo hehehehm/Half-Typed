@@ -1,6 +1,7 @@
 use super::theme::Palette;
 use layout_keeper_core::Boldness;
 use layout_keeper_core::Lang;
+use zeroize::Zeroizing;
 use crate::gui::Tab;
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::Arc;
@@ -226,7 +227,15 @@ pub fn bloom(p: &egui::Painter, c: Pos2, r: f32, col: Color32, ring: bool, light
     for i in (1..=4).rev() {
         let kk = i as f32;
         let rr = r * kk / 3.2;
-        el(p, c, rr, rr * 0.85, Some(alpha(mix(col, base, 0.15 + kk * 0.12), if light { 120 } else { 90 })), None);
+        if light {
+            let deep = mix(col, Color32::from_rgb(150, 100, 0), 0.6);
+            el(p, c, rr, rr * 0.85, Some(alpha(mix(deep, Color32::from_rgb(214, 160, 30), (kk - 1.0) * 0.25), (240.0 - kk * 20.0) as u8)), None);
+            if kk == 4.0 {
+                el(p, c, rr, rr * 0.85, None, Some((Color32::from_rgba_unmultiplied(140, 100, 10, 200), 1.0)));
+            }
+        } else {
+            el(p, c, rr, rr * 0.85, Some(alpha(mix(col, base, 0.15 + kk * 0.12), 90)), None);
+        }
     }
     el(p, c, r * 0.35, r * 0.28, Some(mix(col, ECHO, 0.25)), None);
     if ring {
@@ -416,6 +425,12 @@ impl crate::gui::App {
                     if let Some(t) = self.sonar_home(ui, &m, focus, ink) {
                         go = Some(t);
                     }
+                } else if custom && self.tab == Tab::Words {
+                    self.sonar_words(ui, &m, ink);
+                } else if custom && self.tab == Tab::Settings {
+                    self.sonar_settings(ui, &m, ink);
+                } else if custom && self.tab == Tab::Vault {
+                    self.sonar_vault(ui, &m, ink);
                 } else if custom && self.tab == Tab::Apps {
                     if let Some(t) = self.sonar_programs(ui, &m, ink) {
                         go = Some(t);
@@ -490,7 +505,8 @@ impl crate::gui::App {
         let cr = m.r(28.0);
         contact(&p, cc, cr, kind_of(lang), true, ink.light);
         let l1 = if remembered { format!("{name} · раскладка запомнена") } else { format!("{name} · раскладка не запомнена") };
-        annotation(ui, Pos2::new(cc.x, cc.y - cr * 0.9), Side::T, &l1, m.r(12.5).max(10.5), m.r(12.0), ink.pale, ink);
+        let glow_ink = Ink { pale: Color32::from_rgb(14, 18, 20), note: Color32::from_rgb(24, 30, 32), halo: Color32::from_rgba_unmultiplied(236, 240, 226, 170), ..ink };
+        annotation(ui, Pos2::new(cc.x, cc.y - cr * 1.1), Side::T, &l1, m.r(12.5).max(10.5), m.r(12.0), glow_ink.pale, glow_ink);
         let halves = [(Lang::Ru, "RU", -1.0), (Lang::En, "EN", 1.0)];
         for (i, (l, lab, dir)) in halves.iter().enumerate() {
             let hc = Pos2::new(cc.x + dir * cr * 1.1, cc.y + cr * 2.35);
@@ -550,7 +566,8 @@ impl crate::gui::App {
         contact(&p, Pos2::new(typo.x - m.r(10.0), typo.y), m.r(9.0), if fix { Kind::Ru } else { dim(Kind::Ru) }, fix, ink.light);
         contact(&p, Pos2::new(typo.x + m.r(12.0), typo.y + m.r(3.0)), m.r(8.0), if fix { Kind::Ru } else { Kind::Auto }, fix, ink.light);
         let tt = if fix { "опечатки · двойное эхо = вкл" } else { "опечатки · двойное эхо погашено" };
-        annotation(ui, Pos2::new(typo.x, typo.y + m.r(22.0)), Side::B, tt, m.r(12.0).max(10.0), m.r(10.0), ink.pale, ink);
+        annotation(ui, Pos2::new(typo.x - m.r(24.0), typo.y), Side::L, if fix { "опечатки ·\nдвойное эхо = вкл" } else { "опечатки ·\nдвойное эхо погашено" }, m.r(12.0).max(10.0), m.r(8.0), if fix { ink.pale } else { ink.note }, ink);
+        let _ = tt;
         let tresp = hit(ui, typo, m.r(26.0), "typo");
         hover_ring(ui, typo, m.r(18.0), &tresp);
         if tresp.clicked() {
@@ -561,10 +578,10 @@ impl crate::gui::App {
         let memp = m.p(460.0, 420.0);
         let mem = self.cfg.auto_learn;
         let mcol = if mem { mix(PING, Color32::from_rgb(176, 190, 152), 0.3) } else { Color32::from_rgba_unmultiplied(140, 146, 150, 150) };
-        let mpts = map_pts(m, path_wob(460.0 - 40.0, 420.0, 460.0 + 40.0, 420.0, 33, 6.0, 8));
+        let mpts = map_pts(m, path_wob(440.0, 420.0, 520.0, 420.0, 33, 6.0, 8));
         track(&p, &mpts, mcol, 1.4, true, s);
         let mt = if mem { "память раскладки · записанный галс = вкл" } else { "память раскладки · галс стёрт" };
-        annotation(ui, Pos2::new(memp.x, memp.y + m.r(16.0)), Side::B, mt, m.r(12.0).max(10.0), m.r(10.0), ink.pale, ink);
+        annotation(ui, Pos2::new(m.p(480.0, 420.0).x, memp.y + m.r(16.0)), Side::B, mt, m.r(12.0).max(10.0), m.r(10.0), ink.pale, ink);
         let mresp = ui.interact(Rect::from_center_size(memp, Vec2::new(m.r(90.0), m.r(30.0))), ui.id().with("sonar-mem"), Sense::click());
         if mresp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -876,5 +893,651 @@ impl crate::gui::App {
             self.save();
         }
         None
+    }
+}
+
+fn link_label(ui: &mut egui::Ui, c: Pos2, text: &str, sz: f32, on: bool, ink: Ink, id: impl std::hash::Hash) -> bool {
+    let g = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(sz), ink.pale));
+    let r = Rect::from_center_size(c, g.size() + Vec2::new(10.0, 8.0));
+    let resp = ui.interact(r, ui.id().with(("sonar-link", id)), Sense::click());
+    let col = if on { PING } else if resp.hovered() { ink.pale } else { ink.note };
+    label(ui, c, Align2::CENTER_CENTER, text, sz, col, ink);
+    if on {
+        let yy = r.bottom() - 1.0;
+        ui.painter().line_segment([Pos2::new(r.left() + 4.0, yy), Pos2::new(r.right() - 4.0, yy)], Stroke::new(1.1, PING));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+fn node(ui: &mut egui::Ui, c: Pos2, r: f32, on: bool, ink: Ink, id: impl std::hash::Hash) -> bool {
+    let p = ui.painter().clone();
+    if on {
+        bloom(&p, c, r, PING, true, ink.light);
+    } else {
+        shadow(&p, c, r * 1.1, r * 0.8, ink.light);
+    }
+    let resp = hit(ui, c, (r * 1.6).max(14.0), &format!("{:?}", ui.id().with(id)));
+    hover_ring(ui, c, r, &resp);
+    resp.clicked()
+}
+
+impl crate::gui::App {
+    fn sonar_words(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+        let p = ui.painter().clone();
+        let s = m.s;
+        let group_id = ui.id().with("sonar-word-group");
+        let mut group: u8 = ui.ctx().data(|d| d.get_temp(group_id)).unwrap_or(0);
+        let groups = ["свои", "пропуск", "без опечаток"];
+        let hints = [
+            "добавляются в словарь и могут исправляться",
+            "эти слова Typed не исправляет",
+            "раскладку правит, опечатки не трогает",
+        ];
+        let mut gx = m.p(48.0, 100.0).x;
+        for (i, g) in groups.iter().enumerate() {
+            let c = Pos2::new(gx, m.p(0.0, 100.0).y);
+            let w = ui.fonts(|f| f.layout_no_wrap(g.to_string(), FontId::proportional(m.r(12.5).max(10.5)), ink.pale)).size().x;
+            if link_label(ui, Pos2::new(c.x + w / 2.0, c.y), g, m.r(12.5).max(10.5), group == i as u8, ink, ("wg", i)) {
+                group = i as u8;
+                ui.ctx().data_mut(|d| d.insert_temp(group_id, group));
+            }
+            gx += w + m.r(26.0);
+        }
+        let fr = Rect::from_min_max(m.p(380.0, 88.0), m.p(640.0, 112.0));
+        let fresp = text_field(ui, fr, &mut self.word_draft, "новое слово на галс", ink, false);
+        let submit = fresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ac = Pos2::new(fr.right() + m.r(40.0), fr.center().y);
+        if link_label(ui, ac, "вписать", m.r(12.5).max(10.5), false, ink, "wadd") || submit {
+            let w = self.word_draft.trim().to_string();
+            if !w.is_empty() {
+                match group {
+                    0 => {
+                        let _ = self.add_custom_word();
+                    }
+                    1 => {
+                        self.cfg.add_never_correct(&w);
+                        self.word_draft.clear();
+                    }
+                    _ => {
+                        self.cfg.add_never_typo(&w);
+                        self.word_draft.clear();
+                    }
+                }
+                self.save();
+            }
+        }
+        let list: Vec<String> = match group {
+            0 => self.cfg.custom_words.clone(),
+            1 => self.cfg.never_correct.clone(),
+            _ => self.cfg.never_typo_fix.clone(),
+        };
+        label(ui, m.p(48.0, 128.0), Align2::LEFT_CENTER, &format!("{} · {} отметок", hints[group as usize], list.len()), m.r(11.0).max(9.5), ink.note, ink);
+        let clip = Rect::from_min_max(m.p(30.0, 142.0), m.p(940.0, 625.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(clip).layout(egui::Layout::top_down(egui::Align::Min)));
+        let mut drop = None;
+        egui::ScrollArea::vertical().id_salt("sonar-words").auto_shrink([false, false]).show(&mut child, |ui| {
+            let per_col = 6usize;
+            let cols = 3usize;
+            let rows_total = (list.len() + cols - 1) / cols;
+            let step = 70.0f32;
+            let h = (rows_total.max(1) as f32 * step + 40.0) * m.sy;
+            ui.allocate_exact_size(Vec2::new(clip.width(), h), Sense::hover());
+            let p2 = ui.painter().clone();
+            let mm = Map { origin: Pos2::new(m.origin.x, clip.top()), sx: m.sx, sy: m.sy, s: m.s };
+            if list.is_empty() {
+                contact(&p2, mm.p(200.0, 60.0), m.r(14.0), Kind::Auto, false, ink.light);
+                annotation(ui, mm.p(226.0, 60.0), Side::R, "пока пусто · впишите слово выше", m.r(12.0).max(10.0), m.r(10.0), ink.note, ink);
+                return;
+            }
+            let col_x = [200.0f32, 500.0, 800.0];
+            for ci in 0..cols {
+                let count = list.len().saturating_sub(ci * per_col).min(per_col);
+                if count == 0 {
+                    continue;
+                }
+                let x = col_x[ci] - 60.0;
+                let y0 = 50.0;
+                let y1 = 50.0 + step * (count as f32 - 1.0);
+                let pts = map_pts(&mm, path_wob(x, y0 - 30.0, x, y1 + 30.0, 70 + ci as u64, 10.0, 16));
+                track(&p2, &pts, mix(PING, Color32::from_rgb(78, 122, 116), 0.35), 1.2, true, s);
+            }
+            let _ = per_col;
+            for (i, w) in list.iter().enumerate() {
+                let ci = i / per_col;
+                if ci >= cols {
+                }
+                let col = (i % cols) as f32;
+                let row = (i / cols) as f32;
+                let _ = row;
+                let cx = col_x[i % cols] - 60.0;
+                let cy = 50.0 + step * (i / cols) as f32;
+                let c = mm.p(cx, cy);
+                let r = m.r(14.0);
+                let k = match i % 3 {
+                    0 => Kind::Ru,
+                    1 => Kind::En,
+                    _ => Kind::Auto,
+                };
+                contact(&p2, c, r, k, false, ink.light);
+                let tr = annotation(ui, Pos2::new(c.x + r * 1.4, c.y), Side::R, w, m.r(13.0).max(11.0), m.r(10.0), ink.pale, ink);
+                let dc = Pos2::new(tr.right() + m.r(34.0), c.y + m.r(18.0));
+                if dc.x < clip.right() - m.r(10.0) && link_label(ui, dc, "вынести", m.r(10.5).max(9.0), false, ink, ("wdrop", i)) {
+                    drop = Some(w.clone());
+                }
+            }
+        });
+        if let Some(w) = drop {
+            let slot = match group {
+                0 => &mut self.cfg.custom_words,
+                1 => &mut self.cfg.never_correct,
+                _ => &mut self.cfg.never_typo_fix,
+            };
+            slot.retain(|x| x != &w);
+            self.save();
+        }
+        let _ = p;
+    }
+}
+
+fn echogram_box(p: &egui::Painter, r: Rect, ink: Ink, s: f32) {
+    plate_box(p, r, ink, mix(Color32::from_rgb(78, 122, 116), PING, 0.25), 5.0 * s);
+    let mut rng = Rng::new((r.left() * 3.0 + r.top()) as u64 + 3);
+    let cols = ((r.width() / (3.2 * s)) as usize).max(4);
+    for i in 0..cols {
+        let xx = r.left() + 4.0 * s + i as f32 * (r.width() - 8.0 * s) / (cols as f32 - 1.0).max(1.0);
+        let strength = 0.2 + 0.8 * (i as f32 * 0.33 + 1.2).sin().abs() * rng.range(0.6, 1.0);
+        let y1 = r.top() + r.height() * 0.08;
+        let y2 = r.top() + r.height() * (0.2 + strength * 0.7);
+        let col = mix(Color32::from_rgb(56, 60, 92), mix(PING, EN, (i % 7) as f32 / 7.0), 0.3 + 0.5 * strength);
+        p.line_segment([Pos2::new(xx, y1), Pos2::new(xx, y2)], Stroke::new(if strength > 0.75 { 1.15 } else { 0.7 }, alpha(col, if ink.light { 170 } else { 210 })));
+    }
+}
+
+impl crate::gui::App {
+    fn sonar_settings(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+        use crate::gui::HotkeySlot;
+        let p = ui.painter().clone();
+        let s = m.s;
+        let mut save = false;
+        let sz = m.r(13.0).max(11.0);
+        let small = m.r(11.0).max(9.5);
+
+        let vpts = map_pts(m, path_wob(70.0, 120.0, 70.0, 600.0, 81, 10.0, 30));
+        track(&p, &vpts, mix(PING, Color32::from_rgb(78, 122, 116), 0.35), 1.2, true, s);
+
+        let rows = [(150.0, "исправлять раскладку", 0u8), (215.0, "исправлять опечатки", 1u8), (280.0, "светлая тема", 2u8)];
+        for (y, lab, which) in rows {
+            let c = m.p(70.0, y);
+            let on = match which {
+                0 => self.cfg.autocorrect,
+                1 => self.cfg.fix_typos,
+                _ => self.cfg.light_theme,
+            };
+            if node(ui, c, m.r(13.0), on, ink, ("set-node", which)) {
+                match which {
+                    0 => self.cfg.autocorrect = !on,
+                    1 => self.cfg.fix_typos = !on,
+                    _ => self.cfg.light_theme = !on,
+                }
+                save = true;
+            }
+            let state = if on { "эхо = вкл" } else { "тишина" };
+            annotation(ui, Pos2::new(c.x + m.r(26.0), c.y), Side::R, &format!("{lab} · {state}"), sz, m.r(10.0), ink.pale, ink);
+        }
+
+        let conf_y = 370.0;
+        let blooms = [(120.0, 10.0, "осторожно", Boldness::Cautious), (190.0, 16.0, "обычно", Boldness::Typical), (280.0, 22.0, "смело", Boldness::Bold)];
+        label(ui, m.p(70.0, 330.0), Align2::LEFT_CENTER, "уверенность исправления", sz, ink.pale, ink);
+        for (i, (x, r, lab, b)) in blooms.iter().enumerate() {
+            let c = m.p(*x, conf_y);
+            let on = self.cfg.boldness == *b;
+            let col = if on { PING } else { mix(Color32::from_rgb(176, 190, 152), PING, 0.4) };
+            bloom(&p, c, m.r(*r), col, on, ink.light);
+            label(ui, Pos2::new(c.x, c.y + m.r(*r) + m.r(16.0)), Align2::CENTER_CENTER, lab, small, if on { ink.pale } else { ink.note }, ink);
+            let resp = hit(ui, c, m.r(*r).max(14.0) * 1.3, &format!("sconf{i}"));
+            if resp.clicked() {
+                self.cfg.boldness = *b;
+                save = true;
+            }
+        }
+        label(ui, m.p(70.0, 425.0), Align2::LEFT_CENTER, self.cfg.boldness.hint(), small, ink.note, ink);
+
+        let undo_c = m.p(130.0, 480.0);
+        let undo = self.cfg.undo_on_backspace;
+        if node(ui, undo_c, m.r(11.0), undo, ink, "undo-bs") {
+            self.cfg.undo_on_backspace = !undo;
+            save = true;
+        }
+        annotation(ui, Pos2::new(undo_c.x + m.r(24.0), undo_c.y), Side::R, "Backspace сразу после исправления\nотменяет его", small, m.r(10.0), ink.pale, ink);
+
+        if link_label(ui, m.p(150.0, 570.0), "показать мастер первого запуска", small, false, ink, "wiz") {
+            self.welcome_dont_show = self.cfg.hide_welcome;
+            self.welcome_open = true;
+            self.v5.wizard_step = 0;
+        }
+
+        let kx = 520.0;
+        let kpts = map_pts(m, path_wob(kx, 120.0, kx, 420.0, 91, 8.0, 24));
+        track(&p, &kpts, mix(PING, Color32::from_rgb(78, 122, 116), 0.35), 1.1, true, s);
+        label(ui, m.p(kx + 30.0, 118.0), Align2::LEFT_CENTER, "клавиши · ответные пинги", sz, ink.pale, ink);
+        let slots = [
+            (165.0, "конвертация (последнее слово)", HotkeySlot::Convert),
+            (230.0, "отмена исправления", HotkeySlot::Undo),
+            (295.0, "сейф у курсора", HotkeySlot::Summon),
+            (360.0, "пауза исправления", HotkeySlot::Pause),
+        ];
+        for (i, (y, lab, slot)) in slots.iter().enumerate() {
+            let c = m.p(kx, *y);
+            let capturing = self.capturing_hotkey == Some(*slot);
+            contact(&p, c, m.r(11.0), Kind::Auto, capturing, ink.light);
+            let text = match slot {
+                HotkeySlot::Convert => self.cfg.hotkey.to_string(),
+                HotkeySlot::Summon => super::summon_label().to_string(),
+                HotkeySlot::Undo => self.cfg.undo_key.to_string(),
+                HotkeySlot::Pause => self.cfg.pause_hotkey.map(|h| h.to_string()).unwrap_or_else(|| "не задана".into()),
+            };
+            let shown = if capturing { "нажмите сочетание…".to_string() } else { text };
+            let tr = annotation(ui, Pos2::new(c.x + m.r(22.0), c.y), Side::R, &format!("{lab}\n{shown}"), small, m.r(10.0), if capturing { PING } else { ink.pale }, ink);
+            let resp = ui.interact(tr.expand(4.0).union(Rect::from_center_size(c, Vec2::splat(m.r(30.0)))), ui.id().with(("sonar-hk", i)), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                self.capturing_hotkey = if capturing { None } else { Some(*slot) };
+            }
+            if capturing {
+                if let Some(hk) = crate::gui::read_captured_hotkey(ui.ctx()) {
+                    match slot {
+                        HotkeySlot::Convert => self.cfg.hotkey = hk,
+                        HotkeySlot::Summon => {
+                            self.cfg.summon_hotkey = hk;
+                            self.cfg.mark_summon_user_set();
+                        }
+                        HotkeySlot::Undo => self.cfg.undo_key = hk,
+                        HotkeySlot::Pause => self.cfg.pause_hotkey = Some(hk),
+                    }
+                    self.capturing_hotkey = None;
+                    save = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    if *slot == HotkeySlot::Pause {
+                        self.cfg.pause_hotkey = None;
+                        save = true;
+                    }
+                    self.capturing_hotkey = None;
+                }
+            }
+        }
+
+        let eb = Rect::from_min_max(m.p(760.0, 140.0), m.p(930.0, 400.0));
+        echogram_box(&p, eb, ink, s);
+        label(ui, Pos2::new(eb.center().x, eb.top() - m.r(12.0)), Align2::CENTER_CENTER, "эхограмма сеанса", small, ink.note, ink);
+        let n_corr = self.v5.corrections.iter().filter(|c| !c.undone).count();
+        let stats = [
+            (n_corr, "исправлений за сеанс"),
+            (self.cfg.apps.len(), "программ с раскладкой"),
+            (self.cfg.exception_apps.len(), "исключений"),
+        ];
+        for (i, (n, l)) in stats.iter().enumerate() {
+            let y = 445.0 + i as f32 * 40.0;
+            let c = m.p(775.0, y);
+            contact(&p, c, m.r(9.0), if i == 2 { Kind::Auto } else { Kind::En }, false, ink.light);
+            label(ui, Pos2::new(c.x + m.r(18.0), c.y), Align2::LEFT_CENTER, &format!("{n}  {l}"), small, ink.pale, ink);
+        }
+        label(ui, m.p(760.0, 580.0), Align2::LEFT_CENTER, &format!("Typed {}", env!("CARGO_PKG_VERSION")), small, ink.note, ink);
+
+        #[cfg(windows)]
+        {
+            let r = Rect::from_min_max(m.p(500.0, 440.0), m.p(740.0, 520.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)));
+            self.admin_section(&mut child, None);
+        }
+
+        if save {
+            self.save();
+        }
+    }
+}
+
+fn polygon(p: &egui::Painter, pts: &[Pos2], fill: Color32, stroke: Stroke) {
+    p.add(egui::Shape::Path(egui::epaint::PathShape { points: pts.to_vec(), closed: true, fill, stroke: stroke.into() }));
+}
+
+fn trench(p: &egui::Painter, m: &Map, x: f32, y: f32, w: f32, h: f32, ink: Ink) {
+    let mut rng = Rng::new((x + 9.0) as u64);
+    let mut pts = Vec::new();
+    for i in 0..18 {
+        let t = i as f32 / 17.0;
+        let px = x - w / 2.0 + t * w + rng.range(-6.0, 6.0);
+        let mut py = y - h / 2.0 + (0.08 + 0.2 * (t * 3.1).sin()) * h;
+        if i == 0 || i == 17 {
+            py = y - h / 2.0 + 8.0;
+        }
+        pts.push(Pos2::new(px, py));
+    }
+    for i in 0..18 {
+        let t = 1.0 - i as f32 / 17.0;
+        let px = x - w / 2.0 + t * w + rng.range(-6.0, 6.0);
+        let mut py = y + h / 2.0 - (0.08 + 0.18 * (t * 2.4).sin()) * h;
+        if i == 0 || i == 17 {
+            py = y + h / 2.0 - 6.0;
+        }
+        pts.push(Pos2::new(px, py));
+    }
+    let outer: Vec<Pos2> = pts.iter().map(|q| m.p(q.x, q.y)).collect();
+    let inner: Vec<Pos2> = pts.iter().map(|q| m.p((q.x - x) * 0.78 + x, (q.y - y) * 0.72 + y)).collect();
+    let (fill_o, fill_i) = if ink.light {
+        (Color32::from_rgba_unmultiplied(120, 128, 150, 150), Color32::from_rgba_unmultiplied(70, 78, 104, 170))
+    } else {
+        (Color32::from_rgb(26, 22, 44), Color32::from_rgb(13, 12, 22))
+    };
+    polygon(p, &outer, fill_o, Stroke::new(1.0, Color32::from_rgba_unmultiplied(80, 96, 140, 170)));
+    polygon(p, &inner, fill_i, Stroke::new(0.8, Color32::from_rgba_unmultiplied(70, 80, 120, 120)));
+    for k in 0..5 {
+        let yy = y - h * 0.18 + k as f32 * 10.0;
+        p.line_segment([m.p(x - w * 0.28, yy), m.p(x + w * 0.22, yy + (k as f32).sin() * 2.0)], Stroke::new(0.6, Color32::from_rgba_unmultiplied(90, 110, 160, 150)));
+    }
+}
+
+fn transponder(p: &egui::Painter, c: Pos2, s: f32, seed: u64) {
+    let mut rng = Rng::new(seed);
+    for k in 1..4 {
+        let rr = (10 + k * 9) as f32 * s;
+        el(p, c, rr, rr * 0.7, None, Some((alpha(mix(PING, Color32::from_rgb(176, 190, 152), 0.2 + k as f32 * 0.1), 200), 0.8)));
+    }
+    el(p, c, 5.0 * s, 4.0 * s, Some(PING), None);
+    for i in 0..5 {
+        let a = rng.range(-0.9, 0.9) + i as f32;
+        let l = rng.range(8.0, 16.0) * s;
+        p.line_segment([c, Pos2::new(c.x + l * a.cos(), c.y + l * a.sin() * 0.7)], Stroke::new(0.6, mix(PING, ECHO, 0.4)));
+    }
+}
+
+#[derive(Clone)]
+enum VEntry {
+    Login(usize),
+    Card(usize),
+}
+
+impl crate::gui::App {
+    fn sonar_vault(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+        use crate::vault_ui::Edit;
+        if !matches!(self.vault.edit, Edit::None) {
+            let plate = Rect::from_min_max(m.p(120.0, 90.0), m.p(840.0, 625.0));
+            plate_box(ui.painter(), plate, ink, ink.plate_line, m.r(8.0));
+            let inner = plate.shrink(m.r(20.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+            egui::ScrollArea::vertical().id_salt("sonar-vedit").auto_shrink([false, false]).show(&mut child, |ui| {
+                self.vault_v5(ui, super::theme::Palette::new(ink.light), &crate::gui::Focus { app: None, layout: None, title: None, domain: None });
+            });
+            return;
+        }
+        self.vault.adopt_session();
+        if !self.vault.is_unlocked() {
+            self.sonar_pin(ui, m, ink);
+            return;
+        }
+        self.sonar_vault_open(ui, m, ink);
+    }
+
+    fn sonar_pin(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+        let p = ui.painter().clone();
+        let s = m.s;
+        let exists = self.vault.path.exists();
+        let r = Rect::from_min_max(m.p(60.0, 110.0), m.p(900.0, 540.0));
+        plate_box(&p, r, ink, mix(Color32::from_rgb(176, 190, 152), PING, 0.3), m.r(8.0));
+        if !exists {
+            label(ui, m.p(480.0, 160.0), Align2::CENTER_CENTER, "сейф ещё не создан · задайте мастер-пароль", m.r(14.0).max(12.0), ink.pale, ink);
+            label(ui, m.p(480.0, 184.0), Align2::CENTER_CENTER, "мастер-пароль нельзя восстановить · сначала запишите ключ восстановления", m.r(11.0).max(9.5), ink.note, ink);
+            let f1 = Rect::from_min_max(m.p(280.0, 230.0), m.p(680.0, 256.0));
+            text_field(ui, f1, &mut self.vault.pw1, "новый пароль (8+)", ink, true);
+            let f2 = Rect::from_min_max(m.p(280.0, 290.0), m.p(680.0, 316.0));
+            text_field(ui, f2, &mut self.vault.pw2, "повтор", ink, true);
+            bloom(&p, m.p(660.0, 420.0), m.r(12.0), PING, true, ink.light);
+            if link_label(ui, m.p(710.0, 420.0), "создать · принять контакт", m.r(13.0).max(11.0), false, ink, "vcreate")
+                || ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                self.submit_vault_lock_form();
+            }
+            if !self.vault.msg.is_empty() {
+                label(ui, m.p(480.0, 360.0), Align2::CENTER_CENTER, &self.vault.msg.clone(), m.r(12.0), Color32::from_rgb(230, 120, 90), ink);
+            }
+            return;
+        }
+        let use_pin = self.vault.pin_ready() && !self.v5.master_unlock;
+        label(ui, m.p(480.0, 140.0), Align2::CENTER_CENTER, "дистанция · время пробега", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
+        let axis_y = 290.0;
+        p.line_segment([m.p(150.0, axis_y), m.p(810.0, axis_y)], Stroke::new(1.2, mix(Color32::from_rgb(176, 190, 152), PING, 0.25)));
+        for k in 0..9 {
+            let xx = 150.0 + k as f32 * (660.0 / 8.0);
+            p.line_segment([m.p(xx, axis_y - 5.0), m.p(xx, axis_y + 5.0)], Stroke::new(0.6, alpha(ink.plate_line, 150)));
+        }
+        let len = if use_pin { self.vault.pin_draft.chars().count() } else { self.vault.pw1.chars().count() };
+        let cols = [RU, EN, PING, mix(RU, EN, 0.5)];
+        let kinds = [Kind::Ru, Kind::En, Kind::Auto, Kind::Auto];
+        for i in 0..4 {
+            let sx = 230.0 + i as f32 * 166.0;
+            let c = m.p(sx, axis_y);
+            let on = i < len || (!use_pin && len > 4 && i == 3);
+            if on {
+                bloom(&p, c, m.r(16.0), cols[i], false, ink.light);
+                contact(&p, c, m.r(11.0), kinds[i], true, ink.light);
+            } else {
+                el(&p, c, m.r(10.0), m.r(8.0), None, Some((alpha(ink.note, 160), 0.8)));
+            }
+            label(ui, m.p(sx, axis_y - 40.0), Align2::CENTER_CENTER, &format!("эхо {}", i + 1), m.r(11.0).max(9.5), ink.note, ink);
+            p.line_segment([m.p(sx, axis_y - 32.0), m.p(sx, axis_y - 20.0)], Stroke::new(0.7, ink.note));
+        }
+        let fr = Rect::from_min_max(m.p(330.0, 350.0), m.p(630.0, 376.0));
+        let hint = if use_pin { "PIN · последовательность эхо" } else { "мастер-пароль" };
+        let fresp = if use_pin {
+            text_field(ui, fr, &mut self.vault.pin_draft, hint, ink, true)
+        } else {
+            text_field(ui, fr, &mut self.vault.pw1, hint, ink, true)
+        };
+        if self.v5.search_focus {
+            fresp.request_focus();
+            self.v5.search_focus = false;
+        }
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mouth = m.p(760.0, 470.0);
+        bloom(&p, mouth, m.r(12.0), PING, true, ink.light);
+        let open = link_label(ui, m.p(640.0, 470.0), "открыть · принять контакт", m.r(13.0).max(11.0), false, ink, "vopen");
+        if open || enter {
+            if use_pin {
+                let pin = self.vault.pin_draft.clone();
+                let _ = self.vault.unlock_pin(&pin);
+                self.vault.pin_draft.clear();
+            } else {
+                self.submit_vault_lock_form();
+            }
+        }
+        let wd = m.p(200.0, 470.0);
+        shadow(&p, wd, m.r(16.0), m.r(12.0), ink.light);
+        if link_label(ui, m.p(290.0, 470.0), "отмена · погасить", m.r(13.0).max(11.0), false, ink, "vcancel") {
+            self.vault.pin_draft.clear();
+            self.vault.pw1.clear();
+        }
+        let rec = m.p(780.0, 160.0);
+        transponder(&p, rec, s, 90);
+        if link_label(ui, m.p(780.0, 205.0), "ключ восстановления", m.r(11.0).max(9.5), false, ink, "vrec") {
+            self.v5.vault_pane = super::VaultPane::RecoverUnlock;
+        }
+        if self.vault.pin_ready() {
+            let (txt, to_master) = if use_pin { ("мастер-пароль", true) } else { ("PIN", false) };
+            if link_label(ui, m.p(480.0, 405.0), txt, m.r(11.5).max(9.5), false, ink, "vswitch") {
+                self.v5.master_unlock = to_master;
+                self.v5.search_focus = true;
+            }
+        }
+        if !self.vault.msg.is_empty() {
+            label(ui, m.p(480.0, 510.0), Align2::CENTER_CENTER, &self.vault.msg.clone(), m.r(12.0), Color32::from_rgb(230, 120, 90), ink);
+        }
+        label(ui, m.p(480.0, 575.0), Align2::CENTER_CENTER, "последовательность эхо = ключ  ·  нет ряда клеток, нет кнопок", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
+    }
+
+    fn sonar_vault_open(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+        use crate::vault_ui::Edit;
+        let p = ui.painter().clone();
+        let s = m.s;
+        let mut entries: Vec<(VEntry, String, String)> = Vec::new();
+        if let Some(v) = self.vault.unlocked_vault() {
+            for (i, l) in v.data.logins.iter().enumerate() {
+                entries.push((VEntry::Login(i), l.label.clone(), l.username.clone()));
+            }
+            for (i, c) in v.data.cards.iter().enumerate() {
+                entries.push((VEntry::Card(i), c.label.clone(), "карта".into()));
+            }
+        }
+        let sel_id = ui.id().with("sonar-vault-sel");
+        let mut sel: usize = ui.ctx().data(|d| d.get_temp(sel_id)).unwrap_or(0);
+        if sel >= entries.len() {
+            sel = 0;
+        }
+        trench(&p, m, 280.0, 320.0, 420.0, 260.0, ink);
+        let cc = m.p(220.0, 290.0);
+        if let Some((e, lab, user)) = entries.get(sel) {
+            contact(&p, cc, m.r(22.0), Kind::Ru, true, ink.light);
+            let details_x = m.p(530.0, 0.0).x;
+            let mut y = 200.0;
+            label(ui, Pos2::new(details_x, m.p(0.0, y).y), Align2::LEFT_CENTER, lab, m.r(15.0).max(12.0), ink.pale, ink);
+            let reveal = self.vault.reveal == Some(sel);
+            let mut lines: Vec<String> = Vec::new();
+            if let Some(v) = self.vault.unlocked_vault() {
+                match e {
+                    VEntry::Login(i) => {
+                        let l = &v.data.logins[*i];
+                        lines.push(format!("логин  ·  {}", l.username));
+                        lines.push(format!("пароль  ·  {}", if reveal { l.password.clone() } else { "••••••••".to_string() }));
+                        if !l.domain.is_empty() {
+                            lines.push(format!("адрес  ·  {}", l.domain));
+                        }
+                    }
+                    VEntry::Card(i) => {
+                        let c = &v.data.cards[*i];
+                        lines.push(format!("номер  ·  {}", if reveal { c.number.clone() } else { "•••• •••• •••• ••••".to_string() }));
+                        lines.push(format!("владелец  ·  {}", c.holder));
+                    }
+                }
+            }
+            let _ = user;
+            for ln in &lines {
+                y += 22.0;
+                label(ui, Pos2::new(details_x, m.p(0.0, y).y), Align2::LEFT_CENTER, ln, m.r(12.0).max(10.0), ink.note, ink);
+            }
+            annotation(ui, Pos2::new(cc.x, cc.y - m.r(40.0)), Side::T, "сейф открыт\nзапереть = закрыть каньон", m.r(12.0).max(10.0), m.r(12.0), ink.pale, ink);
+            let actions_y = 450.0;
+            let b1 = m.p(160.0, actions_y);
+            bloom(&p, b1, m.r(9.0), PING, false, ink.light);
+            let ctx = ui.ctx().clone();
+            if link_label(ui, m.p(250.0, actions_y), "вписать в предыдущее окно", m.r(11.5).max(9.5), false, ink, "vfill") {
+                if let Some(v) = self.vault.unlocked_vault() {
+                    let text = match e {
+                        VEntry::Login(i) => {
+                            let l = &v.data.logins[*i];
+                            format!("{}\t{}", l.username, l.password)
+                        }
+                        VEntry::Card(i) => v.data.cards[*i].number.clone(),
+                    };
+                    let _ = self.vault.fill(&ctx, Zeroizing::new(text), false);
+                }
+            }
+            if link_label(ui, m.p(300.0, actions_y + 40.0), if reveal { "скрыть" } else { "показать" }, m.r(11.5).max(9.5), false, ink, "vshow") {
+                self.vault.reveal = if reveal { None } else { Some(sel) };
+            }
+            if link_label(ui, m.p(380.0, actions_y), "изменить", m.r(11.5).max(9.5), false, ink, "vedit") {
+                if let Some(v) = self.vault.unlocked_vault() {
+                    self.vault.edit = match e {
+                        VEntry::Login(i) => Edit::Login(Some(*i), v.data.logins[*i].clone()),
+                        VEntry::Card(i) => Edit::Card(Some(*i), v.data.cards[*i].clone()),
+                    };
+                }
+            }
+            let dc = m.p(440.0, actions_y);
+            p.circle_filled(dc, m.r(8.0), DANGER);
+            if link_label(ui, m.p(475.0, actions_y), "удалить", m.r(11.5).max(9.5), false, ink, "vdel") {
+                self.vault.confirm_delete = Some(match e {
+                    VEntry::Login(i) => (true, *i),
+                    VEntry::Card(i) => (false, *i),
+                });
+            }
+        } else {
+            annotation(ui, Pos2::new(cc.x, cc.y), Side::T, "сейф открыт · записей нет", m.r(12.0).max(10.0), m.r(12.0), ink.pale, ink);
+            contact(&p, cc, m.r(22.0), Kind::Auto, false, ink.light);
+        }
+        if let Some((is_login, i)) = self.vault.confirm_delete {
+            let c = m.p(300.0, 560.0);
+            label(ui, c, Align2::CENTER_CENTER, "удалить запись?", m.r(12.0), ink.pale, ink);
+            if link_label(ui, Pos2::new(c.x + m.r(90.0), c.y), "нет", m.r(12.0), false, ink, "vno") {
+                self.vault.confirm_delete = None;
+            }
+            if link_label(ui, Pos2::new(c.x + m.r(140.0), c.y), "да", m.r(12.0), false, ink, "vyes") {
+                if let Some(v) = self.vault.vault.as_mut() {
+                    if is_login && i < v.data.logins.len() {
+                        v.data.logins.remove(i);
+                    } else if !is_login && i < v.data.cards.len() {
+                        v.data.cards.remove(i);
+                    }
+                }
+                self.vault.confirm_delete = None;
+                self.vault.reveal = None;
+                self.vault.save();
+            }
+        }
+        let spots = [(720.0, 200.0), (850.0, 230.0), (760.0, 320.0), (890.0, 350.0), (700.0, 380.0), (830.0, 400.0)];
+        let mut shown = 0;
+        for (i, (e, lab, _)) in entries.iter().enumerate() {
+            if i == sel {
+                continue;
+            }
+            if shown >= spots.len() {
+                break;
+            }
+            let (vx, vy) = spots[shown];
+            shown += 1;
+            let c = m.p(vx, vy);
+            let k = if shown % 2 == 0 { Kind::En } else { Kind::Ru };
+            let pts = map_pts(m, path_wob(500.0, 330.0, vx, vy, vx as u64, 12.0, 10));
+            track(&p, &pts, mix(Color32::from_rgb(78, 122, 116), PING, 0.35), 0.9, false, s);
+            contact(&p, c, m.r(16.0), k, false, ink.light);
+            label(ui, Pos2::new(c.x, c.y + m.r(28.0)), Align2::CENTER_CENTER, lab, m.r(10.5).max(9.0), ink.note, ink);
+            let resp = hit(ui, c, m.r(22.0), &format!("ventry{i}"));
+            if resp.clicked() {
+                sel = i;
+                ui.ctx().data_mut(|d| d.insert_temp(sel_id, sel));
+                self.vault.reveal = None;
+            }
+            let _ = e;
+        }
+        if link_label(ui, m.p(560.0, 110.0), "+ запись", m.r(12.0).max(10.0), false, ink, "vadd") {
+            self.vault.edit = Edit::Login(None, layout_keeper_core::vault::Login::default());
+        }
+        if link_label(ui, m.p(640.0, 110.0), "запереть", m.r(12.0).max(10.0), false, ink, "vlock") {
+            self.vault.lock();
+        }
+        let slots = super::copies::inspect(&self.cfg);
+        let backups = [(700.0, 480.0), (800.0, 480.0), (900.0, 480.0)];
+        for (i, (bx, by)) in backups.iter().enumerate() {
+            let c = m.p(*bx, *by);
+            let ok = slots.get(i).map(|sl| matches!(sl.freshness, super::copies::Freshness::Current)).unwrap_or(false);
+            el(&p, c, m.r(12.0), m.r(10.0), Some(Color32::from_rgba_unmultiplied(50, 46, 44, 220)), Some((mix(PING, Color32::from_rgb(176, 190, 152), 0.35), 1.0)));
+            el(&p, c, m.r(3.0), m.r(3.0), Some(if ok { PING } else { Color32::from_rgb(200, 120, 60) }), None);
+        }
+        let stale = super::copies::copies_stale(&slots);
+        let bt = if stale { "копии в 3 местах  ·  устарели" } else { "копии в 3 местах  ·  актуальны" };
+        annotation(ui, m.p(800.0, 510.0), Side::B, &format!("{bt}\nключ восстановления"), m.r(11.5).max(9.5), m.r(12.0), ink.pale, ink);
+        if link_label(ui, m.p(660.0, 600.0), "копии…", m.r(11.0).max(9.5), false, ink, "vcopies") {
+            self.v5.vault_pane = super::VaultPane::Copies;
+        }
+        if link_label(ui, m.p(740.0, 600.0), "ключ…", m.r(11.0).max(9.5), false, ink, "vrecovery") {
+            self.v5.ensure_recovery_secret();
+            self.v5.vault_pane = super::VaultPane::Recovery;
+        }
+        if link_label(ui, m.p(810.0, 600.0), "импорт…", m.r(11.0).max(9.5), false, ink, "vimport") {
+            self.v5.vault_pane = super::VaultPane::Import;
+        }
     }
 }

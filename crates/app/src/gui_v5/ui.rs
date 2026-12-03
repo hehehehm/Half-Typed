@@ -17,7 +17,7 @@ impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
         self.pull_corrections();
         if self.vault_popup {
-            st::apply(ctx, !self.cfg.light_theme, theme::ACC);
+            st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
             let pal = Palette::new(self.cfg.light_theme);
             let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
             let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
@@ -45,7 +45,7 @@ impl App {
             return;
         }
         if self.panel_only {
-            st::apply(ctx, !self.cfg.light_theme, theme::ACC);
+            st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
             let pal = Palette::new(self.cfg.light_theme);
             egui::CentralPanel::default()
                 .frame(
@@ -70,7 +70,7 @@ impl App {
         }
         self.catalog.poll(ctx);
         self.expire_pending_delete(ctx);
-        st::apply(ctx, !self.cfg.light_theme, theme::ACC);
+        st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
         let pal = Palette::new(self.cfg.light_theme);
         if self.welcome_open {
             egui::CentralPanel::default()
@@ -83,76 +83,143 @@ impl App {
         if self.cfg.wants_summon_notice() || self.copies_mark_visible() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        egui::SidePanel::left("nav")
-            .exact_width(theme::SIDE_W)
-            .resizable(false)
+        let mut go = None;
+        egui::TopBottomPanel::bottom("dock")
+            .exact_height(56.0)
             .show_separator_line(false)
-            .frame(egui::Frame::none().fill(pal.side).inner_margin(Margin::same(12.0)))
-            .show(ctx, |ui| self.sidebar(ui, pal, focus));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin { left: 24.0, right: 24.0, top: 20.0, bottom: 20.0 }))
+            .frame(egui::Frame::none().fill(pal.side))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                    if self.tab == Tab::Home {
-                        self.home_v5(ui, pal, focus);
-                    } else if self.tab == Tab::Vault {
-                        self.vault_v5(ui, pal, focus);
-                    } else if self.tab == Tab::Donate {
-                        self.about_v5(ui, pal);
-                    } else {
-                        match self.tab {
-                            Tab::Apps => self.apps_v5(ui, pal, focus),
-                            Tab::Words => self.words_v5(ui, pal),
-                            Tab::Settings => self.settings_v5(ui, pal),
-                            _ => {}
-                        }
-                    }
+                if let Some(t) = self.dock(ui, pal) {
+                    go = Some(t);
+                }
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(pal.bg))
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                super::v17::backdrop(ui, pal, full);
+                let salt = format!("v17-scroll-{:?}", self.tab as u8);
+                egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
+                    let avail = ui.available_width();
+                    let cw = (avail - 48.0).clamp(320.0, 780.0);
+                    let side = ((avail - cw) / 2.0).max(0.0);
+                    egui::Frame::none()
+                        .inner_margin(Margin { left: side, right: side, top: 18.0, bottom: 28.0 })
+                        .show(ui, |ui| {
+                            ui.set_width(cw);
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                            if let Some(t) = self.header_v17(ui, pal) {
+                                go = Some(t);
+                            }
+                            ui.add_space(6.0);
+                            if self.tab == Tab::Home {
+                                self.home_v5(ui, pal, focus);
+                            } else if self.tab == Tab::Vault {
+                                self.vault_v5(ui, pal, focus);
+                            } else if self.tab == Tab::Donate {
+                                self.about_v5(ui, pal);
+                            } else {
+                                match self.tab {
+                                    Tab::Apps => self.apps_v5(ui, pal, focus),
+                                    Tab::Words => self.words_v5(ui, pal),
+                                    Tab::Settings => self.settings_v5(ui, pal),
+                                    _ => {}
+                                }
+                            }
+                        });
                 });
             });
-    }
-
-    fn sidebar(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Typed").size(20.0).strong().color(pal.ink));
-        ui.add_space(12.0);
-        let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки")];
-        let mut go = None;
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for (tab, label) in items {
-            if nav_item(ui, pal, label, self.tab == tab, None) {
-                go = Some(tab);
-            }
-        }
-        ui.add_space(8.0);
-        let (x0, x1) = {
-            let r = ui.max_rect();
-            (r.left() + 10.0, r.right() - 10.0)
-        };
-        let y = ui.cursor().min.y;
-        ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(1.0, pal.line));
-        ui.add_space(12.0);
-        let vault_lab = "Сейф";
-        let stale = self.copies_mark_visible();
-        let status = self.vault.state_text();
-        let open = self.vault.is_unlocked();
-        if nav_vault(ui, pal, vault_lab, status, self.tab == Tab::Vault, stale, open) {
-            go = Some(Tab::Vault);
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(8.0);
-            if nav_item(ui, pal, "О программе", self.tab == Tab::Donate, None) {
-                go = Some(Tab::Donate);
-            }
-        });
         if let Some(t) = go {
             if t == Tab::Vault {
                 self.v5.vault_pane = VaultPane::Main;
             }
             self.go(t);
         }
-        let _ = focus;
+    }
+
+    fn header_v17(&mut self, ui: &mut egui::Ui, pal: Palette) -> Option<Tab> {
+        let mut go = None;
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 40.0), egui::Sense::hover());
+            let c = r.center();
+            ui.painter().circle_stroke(c, 11.0, Stroke::new(1.4, pal.acc));
+            ui.painter().circle_filled(c, 5.0, pal.acc);
+            ui.painter().circle_stroke(c, 17.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.acc.r(), pal.acc.g(), pal.acc.b(), 70)));
+            ui.label(egui::RichText::new("Typed").size(30.0).strong().color(pal.ink));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let open = self.vault.is_unlocked();
+                let state = self.vault.state_text();
+                let text = format!("Сейф · {state}");
+                let g = ui.fonts(|f| f.layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), pal.mutd));
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 42.0, 28.0), egui::Sense::click());
+                let hov = resp.hovered();
+                ui.painter().rect(r, 14.0, pal.inset, Stroke::new(1.0, if hov { pal.acc } else { pal.line2 }));
+                super::v17::lock_icon(ui.painter(), egui::pos2(r.left() + 16.0, r.center().y - 1.0), 11.0, if open { pal.ok } else { pal.mutd }, open);
+                ui.painter().galley(egui::pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, pal.mutd);
+                if self.copies_mark_visible() {
+                    ui.painter().circle_filled(egui::pos2(r.right() - 4.0, r.top() + 4.0), 3.5, pal.warn);
+                }
+                if hov {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    go = Some(Tab::Vault);
+                }
+                ui.add_space(8.0);
+                if theme::muted_link(ui, pal, "О программе").clicked() {
+                    go = Some(Tab::Donate);
+                }
+            });
+        });
+        go
+    }
+
+    fn dock(&mut self, ui: &mut egui::Ui, pal: Palette) -> Option<Tab> {
+        let rect = ui.max_rect();
+        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, pal.line));
+        let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки"), (Tab::Vault, "Сейф")];
+        let gals: Vec<_> = items
+            .iter()
+            .map(|(t, l)| {
+                let on = self.tab == *t;
+                ui.fonts(|f| f.layout_no_wrap((*l).to_owned(), egui::FontId::proportional(14.0), if on { pal.ink } else { pal.faint }))
+            })
+            .collect();
+        let gap = 36.0;
+        let widths: Vec<f32> = items.iter().zip(&gals).map(|((t, _), g)| g.size().x + if *t == Tab::Vault { 20.0 } else { 0.0 }).collect();
+        let total: f32 = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
+        let mut x = rect.center().x - total / 2.0;
+        let stale = self.copies_mark_visible();
+        let mut go = None;
+        for (i, (t, _)) in items.iter().enumerate() {
+            let w = widths[i];
+            let hit = egui::Rect::from_min_max(egui::pos2(x - 10.0, rect.top()), egui::pos2(x + w + 10.0, rect.bottom()));
+            let resp = ui.interact(hit, ui.id().with(("dock", i)), egui::Sense::click());
+            let on = self.tab == *t;
+            let col = if on || resp.hovered() { pal.ink } else { pal.faint };
+            let cy = rect.center().y;
+            let mut tx = x;
+            if *t == Tab::Vault {
+                super::v17::lock_icon(ui.painter(), egui::pos2(x + 6.0, cy - 1.0), 11.0, col, self.vault.is_unlocked());
+                tx += 20.0;
+                if stale {
+                    ui.painter().circle_filled(egui::pos2(x + w + 4.0, cy - 9.0), 3.0, pal.warn);
+                }
+            }
+            let g = gals[i].clone();
+            ui.painter().galley_with_override_text_color(egui::pos2(tx, cy - g.size().y / 2.0), g, col);
+            if on {
+                ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x - 6.0, rect.top() - 1.0), egui::pos2(x + w + 6.0, rect.top() + 2.0)), 1.5, pal.acc);
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                go = Some(*t);
+            }
+            x += w + gap;
+        }
+        go
     }
 
     fn copies_mark_visible(&self) -> bool {
@@ -201,117 +268,125 @@ impl App {
             self.summon_notice(ui, pal);
             theme::gap(ui);
         }
-        theme::card(ui, pal, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
-                let col = if self.cfg.paused { pal.mutd } else { pal.ok };
-                ui.painter().circle_filled(r.center(), 5.0, col);
-                let title = if self.cfg.paused {
-                    "Typed на паузе"
-                } else {
-                    "Typed включён"
-                };
-                ui.label(egui::RichText::new(title).size(16.0).strong().color(pal.ink));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::secondary(ui, pal, if self.cfg.paused { "Возобновить" } else { "Пауза" }).clicked() {
-                        self.cfg.paused = !self.cfg.paused;
-                        self.save();
-                    }
-                });
-            });
-            ui.label(egui::RichText::new("Пауза отключает только исправление.").size(13.0).color(pal.mutd));
-        });
         let mut save = false;
-        let cfg = &mut self.cfg;
-        theme::card_pair(
-            ui,
-            pal,
-            "home",
-            |ui, side| if side == 0 {
-                theme::card_title(ui, pal, "Текущая программа", None);
-                let name = focus.app.as_deref().map(crate::icons::basename).unwrap_or("—");
-                ui.add(egui::Label::new(egui::RichText::new(name).size(14.0).color(pal.ink)).truncate());
-                let mut lang = focus.layout;
-                if let Some(app) = focus.app.as_deref() {
-                    if let Some(l) = cfg.layout_for(app) {
-                        lang = Some(l);
-                    }
-                }
-                let mut pick = lang.unwrap_or(Lang::Ru);
-                if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
-                    if let Some(app) = focus.app.clone() {
-                        cfg.set_layout(&app, pick);
-                        save = true;
-                    }
-                }
-                let excluded = focus.app.as_deref().map(|a| cfg.is_exception(a)).unwrap_or(false);
-                let lab = if excluded { "Включить здесь" } else { "Отключить здесь" };
-                if theme::link(ui, pal, lab).clicked() {
-                    if let Some(app) = focus.app.clone() {
-                        if excluded {
-                            cfg.exception_apps.retain(|e| e.to_lowercase() != app.to_lowercase());
-                        } else {
-                            cfg.add_exception(&app);
-                        }
-                        save = true;
-                    }
-                }
-            } else {
-                theme::card_title(ui, pal, "Смелость исправления", None);
-                let mut b = cfg.boldness;
-                if theme::segment(ui, pal, &mut b, &[(Boldness::Cautious, "Осторожно"), (Boldness::Typical, "Обычно"), (Boldness::Bold, "Смело")]) {
-                    cfg.boldness = b;
-                    save = true;
-                }
-                ui.label(egui::RichText::new(b.hint()).size(12.0).color(pal.mutd));
-                if theme::toggle_row(ui, pal, "Исправлять опечатки", &mut cfg.fix_typos) {
-                    save = true;
-                }
-            },
-        );
-        if save {
-            self.save();
+        let mut lang = focus.layout;
+        if let Some(app) = focus.app.as_deref() {
+            if let Some(l) = self.cfg.layout_for(app) {
+                lang = Some(l);
+            }
         }
+        let name = focus.app.as_deref().map(crate::icons::basename).unwrap_or("—").to_owned();
+        let remembered = focus.app.as_deref().and_then(|a| self.cfg.layout_for(a)).is_some();
+        let excluded = focus.app.as_deref().map(|a| self.cfg.is_exception(a)).unwrap_or(false);
+        let paused = self.cfg.paused;
         theme::card(ui, pal, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Последние исправления").size(16.0).strong().color(pal.ink));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("Отмена: Backspace сразу после исправления").size(12.0).color(pal.mutd));
-                });
-            });
-            if self.v5.corrections.is_empty() {
-                ui.label(egui::RichText::new("Пока нет исправлений в этом сеансе.").size(14.0).color(pal.mutd));
-            } else {
-                let rows: Vec<Correction> = self.v5.corrections.iter().rev().take(8).cloned().collect();
-                for (i, c) in rows.iter().enumerate() {
-                    if i > 0 {
-                        ui.separator();
-                    }
+            ui.horizontal_top(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(300.0, 190.0), egui::Sense::hover());
+                let (col, lab) = match lang {
+                    Some(Lang::En) => (pal.en, "EN"),
+                    Some(Lang::Ru) => (pal.ru, "RU"),
+                    _ => (pal.mutd, "—"),
+                };
+                let col = if paused || excluded { pal.line2 } else { col };
+                super::v17::field_rings(ui, r.center(), col, lab, pal);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                     ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(Vec2::new(120.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(&c.typed).size(14.0).color(pal.mutd));
-                        });
-                        ui.allocate_ui_with_layout(Vec2::new(130.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new("→").size(14.0).color(pal.mutd));
-                            ui.label(egui::RichText::new(&c.fixed).size(14.0).strong().color(pal.ink));
-                        });
-                        ui.add(egui::Label::new(egui::RichText::new(&c.app).size(12.0).color(pal.mutd)).truncate());
+                        let dot = if paused { pal.mutd } else { pal.ok };
+                        super::v17::status_dot(ui, dot);
+                        let title = if paused { "Typed на паузе" } else { "Typed работает" };
+                        ui.label(egui::RichText::new(title).size(17.0).strong().color(pal.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if c.undone {
-                                ui.label(egui::RichText::new("отменено · слово исключено").size(12.0).color(pal.mutd));
-                            } else if theme::link(ui, pal, "Отменить").clicked() {
-                                self.cfg.add_never_correct(&c.typed);
-                                if let Some(x) = self.v5.corrections.iter_mut().rev().find(|x| x.typed == c.typed && x.fixed == c.fixed) {
-                                    x.undone = true;
-                                }
-                                crate::recent::mark_undone(&c.typed, &c.fixed);
-                                self.save();
+                            if theme::secondary(ui, pal, if paused { "Возобновить" } else { "Пауза" }).clicked() {
+                                self.cfg.paused = !self.cfg.paused;
+                                save = true;
                             }
                         });
                     });
+                    ui.add_space(8.0);
+                    super::v17::caption(ui, pal, "Сейчас активно");
+                    ui.add(egui::Label::new(egui::RichText::new(&name).size(21.0).monospace().color(pal.ink)).truncate());
+                    let sub = if excluded {
+                        "Исключение: Typed здесь не работает"
+                    } else if remembered {
+                        "Раскладка запомнена для этой программы"
+                    } else {
+                        "Раскладка ещё не запомнена"
+                    };
+                    ui.label(egui::RichText::new(sub).size(13.0).color(pal.mutd));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Переключить").size(12.0).color(pal.faint));
+                        let mut pick = lang.unwrap_or(Lang::Ru);
+                        if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+                            if let Some(app) = focus.app.clone() {
+                                self.cfg.set_layout(&app, pick);
+                                save = true;
+                            }
+                        }
+                        ui.add_space(8.0);
+                        let lab = if excluded { "Включить здесь" } else { "Отключить здесь" };
+                        if theme::link(ui, pal, lab).clicked() {
+                            if let Some(app) = focus.app.clone() {
+                                if excluded {
+                                    self.cfg.exception_apps.retain(|e| e.to_lowercase() != app.to_lowercase());
+                                } else {
+                                    self.cfg.add_exception(&app);
+                                }
+                                save = true;
+                            }
+                        }
+                    });
+                });
+            });
+        });
+        let stats = [
+            (self.v5.corrections.iter().filter(|c| !c.undone).count(), "исправлений за сеанс"),
+            (self.cfg.apps.len(), "программ с раскладкой"),
+            (self.cfg.exception_apps.len(), "исключений"),
+        ];
+        theme::card(ui, pal, |ui| {
+            let w = ui.available_width() / 3.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (i, (n, l)) in stats.iter().enumerate() {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 64.0), egui::Sense::hover());
+                    if i > 0 {
+                        ui.painter().line_segment([egui::pos2(r.left(), r.top() + 4.0), egui::pos2(r.left(), r.bottom() - 4.0)], Stroke::new(1.0, pal.line));
+                    }
+                    let x = r.left() + if i > 0 { 20.0 } else { 0.0 };
+                    ui.painter().text(egui::pos2(x, r.top() + 22.0), egui::Align2::LEFT_CENTER, n.to_string(), egui::FontId::proportional(34.0), pal.ink);
+                    ui.painter().text(egui::pos2(x, r.top() + 54.0), egui::Align2::LEFT_CENTER, *l, egui::FontId::proportional(12.5), pal.mutd);
                 }
+            });
+        });
+        theme::card(ui, pal, |ui| {
+            let mut on = !self.cfg.paused;
+            if toggle_sub(ui, pal, "Typed включён", "Пауза отключает только исправление, программа остаётся в трее", &mut on) {
+                self.cfg.paused = !on;
+                save = true;
+            }
+            theme::row_sep(ui, pal);
+            if toggle_sub(ui, pal, "Исправлять опечатки", "Правка слов внутри выбранной раскладки", &mut self.cfg.fix_typos) {
+                save = true;
             }
         });
+        theme::card(ui, pal, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Уверенность исправления").size(14.5).strong().color(pal.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("p · mf · f").size(12.0).italics().color(pal.faint));
+                });
+            });
+            if let Some(b) = super::v17::confidence(ui, pal, self.cfg.boldness) {
+                self.cfg.boldness = b;
+                save = true;
+            }
+            ui.label(egui::RichText::new(self.cfg.boldness.hint()).size(12.0).color(pal.faint));
+        });
+        if save {
+            self.save();
+        }
         theme::card(ui, pal, |ui| {
             self.vault_mark(ui, pal);
         });
@@ -1168,36 +1243,19 @@ impl App {
 
 }
 
-fn nav_item(ui: &mut egui::Ui, pal: Palette, label: &str, on: bool, extra: Option<&str>) -> bool {
-    let r = ui.allocate_response(Vec2::new(ui.available_width(), theme::NAV_H), egui::Sense::click());
-    if on {
-        ui.painter().rect_filled(r.rect, 8.0, pal.card);
-    }
-    ui.painter().text(r.rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, label, theme::font(14.0), pal.ink);
-    if let Some(e) = extra {
-        ui.painter().text(r.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, e, theme::font(12.0), pal.mutd);
-    }
-    if r.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r.clicked()
-}
-
-fn nav_vault(ui: &mut egui::Ui, pal: Palette, label: &str, status: &str, on: bool, stale: bool, open: bool) -> bool {
-    let r = ui.allocate_response(Vec2::new(ui.available_width(), theme::NAV_H), egui::Sense::click());
-    if on {
-        ui.painter().rect_filled(r.rect, 8.0, pal.card);
-    }
-    let dot = if open { pal.ok } else { pal.mutd };
-    let c = r.rect.left_center() + Vec2::new(16.0, 0.0);
-    ui.painter().circle_filled(c, 4.0, dot);
-    ui.painter().text(c + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, label, theme::font(14.0), pal.ink);
-    let text = if stale { format!("{status} · копии") } else { status.to_string() };
-    ui.painter().text(r.rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, text, theme::font(12.0), pal.mutd);
-    if r.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r.clicked()
+fn toggle_sub(ui: &mut egui::Ui, pal: Palette, title: &str, sub: &str, on: &mut bool) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(egui::RichText::new(title).size(14.5).color(pal.ink));
+            ui.label(egui::RichText::new(sub).size(12.0).color(pal.faint));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            changed = theme::toggle(ui, pal, on);
+        });
+    });
+    changed
 }
 
 fn six_digits(ui: &mut egui::Ui, pal: Palette, value: &mut String) {

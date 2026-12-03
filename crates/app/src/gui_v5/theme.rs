@@ -37,6 +37,14 @@ pub struct Palette {
     pub ok_soft: Color32,
     pub warn: Color32,
     pub warn_soft: Color32,
+    pub on_acc: Color32,
+    pub acc_hover: Color32,
+    pub inset: Color32,
+    pub line2: Color32,
+    pub faint: Color32,
+    pub ru: Color32,
+    pub en: Color32,
+    pub dark: bool,
 }
 
 impl Palette {
@@ -56,22 +64,38 @@ impl Palette {
                 ok_soft: Color32::from_rgb(232, 246, 237),
                 warn: WARN,
                 warn_soft: Color32::from_rgb(255, 245, 230),
+                on_acc: Color32::WHITE,
+                acc_hover: HOVER,
+                inset: Color32::from_rgb(243, 244, 246),
+                line2: Color32::from_rgb(200, 204, 212),
+                faint: Color32::from_rgb(150, 156, 166),
+                ru: Color32::from_rgb(196, 52, 110),
+                en: Color32::from_rgb(52, 110, 196),
+                dark: false,
             }
         } else {
             Self {
-                bg: Color32::from_rgb(28, 30, 34),
-                side: Color32::from_rgb(36, 38, 44),
-                card: Color32::from_rgb(44, 46, 52),
-                line: Color32::from_rgb(62, 66, 74),
-                ink: Color32::from_rgb(235, 238, 242),
-                mutd: Color32::from_rgb(150, 156, 166),
-                muted_bg: Color32::from_rgb(38, 40, 46),
-                acc: Color32::from_rgb(59, 121, 246),
-                acc_soft: Color32::from_rgb(32, 48, 78),
-                ok: Color32::from_rgb(70, 180, 110),
-                ok_soft: Color32::from_rgb(32, 56, 42),
-                warn: Color32::from_rgb(220, 150, 40),
-                warn_soft: Color32::from_rgb(62, 48, 24),
+                bg: Color32::from_rgb(14, 15, 22),
+                side: Color32::from_rgb(20, 22, 31),
+                card: Color32::from_rgba_unmultiplied(25, 27, 39, 236),
+                line: Color32::from_rgb(46, 50, 70),
+                ink: Color32::from_rgb(232, 230, 222),
+                mutd: Color32::from_rgb(166, 170, 184),
+                muted_bg: Color32::from_rgb(31, 34, 49),
+                acc: Color32::from_rgb(236, 196, 72),
+                acc_soft: Color32::from_rgba_unmultiplied(236, 196, 72, 36),
+                ok: Color32::from_rgb(104, 200, 160),
+                ok_soft: Color32::from_rgba_unmultiplied(104, 200, 160, 34),
+                warn: Color32::from_rgb(236, 168, 72),
+                warn_soft: Color32::from_rgba_unmultiplied(236, 168, 72, 30),
+                on_acc: Color32::from_rgb(28, 22, 8),
+                acc_hover: Color32::from_rgb(246, 212, 104),
+                inset: Color32::from_rgb(31, 34, 49),
+                line2: Color32::from_rgb(66, 72, 98),
+                faint: Color32::from_rgb(110, 116, 138),
+                ru: Color32::from_rgb(210, 70, 126),
+                en: Color32::from_rgb(92, 143, 214),
+                dark: true,
             }
         }
     }
@@ -207,8 +231,8 @@ pub fn primary_w(ui: &mut Ui, pal: Palette, text: &str, w: f32) -> egui::Respons
     let hover_id = ui.next_auto_id();
     let hovered: bool = ui.ctx().data(|d| d.get_temp(hover_id)).unwrap_or(false);
     let r = ui.add(
-        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).size(14.0))
-            .fill(if hovered { HOVER } else { pal.acc })
+        egui::Button::new(egui::RichText::new(text).color(pal.on_acc).size(14.0).strong())
+            .fill(if hovered { pal.acc_hover } else { pal.acc })
             .stroke(Stroke::NONE)
             .rounding(Rounding::same(BTN_R))
             .min_size(Vec2::new(w, ROW)),
@@ -223,8 +247,8 @@ pub fn primary_w(ui: &mut Ui, pal: Palette, text: &str, w: f32) -> egui::Respons
 pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
     let r = ui.add(
         egui::Button::new(egui::RichText::new(text).color(pal.ink).size(14.0))
-            .fill(pal.card)
-            .stroke(Stroke::new(1.0, pal.line))
+            .fill(pal.inset)
+            .stroke(Stroke::new(1.0, pal.line2))
             .rounding(Rounding::same(BTN_R))
             .min_size(Vec2::new(0.0, ROW)),
     );
@@ -257,29 +281,44 @@ pub fn segment<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: &mut T, op
 }
 
 pub fn segment_pick<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: T, opts: &[(T, &str)]) -> Option<T> {
-    let n = opts.len().max(1) as f32;
-    let avail = ui.available_width();
-    let w = ((avail - 6.0 * (n - 1.0)) / n).min(200.0).max(48.0);
-    let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for (v, lab) in opts {
+    let pad = 14.0;
+    let h = 30.0;
+    let galleys: Vec<_> = opts
+        .iter()
+        .map(|(v, lab)| {
             let on = value == *v;
-            let (rect, r) = ui.allocate_exact_size(Vec2::new(w, ROW), egui::Sense::click());
-            let fill = if on { if r.hovered() { HOVER } else { pal.acc } } else { pal.card };
-            let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, if r.hovered() { pal.acc } else { pal.line }) };
-            ui.painter().rect(rect, SEG_R, fill, stroke);
-            let fg = if on { Color32::WHITE } else { pal.ink };
-            let g = elide(ui, lab, 14.0, fg, w - 12.0);
-            ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
-            if r.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if r.clicked() {
-                picked = Some(*v);
-            }
+            let fg = if on { pal.on_acc } else { pal.mutd };
+            ui.fonts(|f| f.layout_no_wrap((*lab).to_owned(), font(13.0), fg))
+        })
+        .collect();
+    let total: f32 = galleys.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 6.0;
+    let avail = ui.available_width();
+    let scale = if total > avail && total > 0.0 { (avail / total).max(0.5) } else { 1.0 };
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(total * scale, h), egui::Sense::hover());
+    ui.painter().rect(outer, SEG_R, pal.inset, Stroke::new(1.0, pal.line));
+    let mut x = outer.left() + 3.0;
+    let mut picked = None;
+    for (i, (v, _)) in opts.iter().enumerate() {
+        let g = galleys[i].clone();
+        let w = (g.size().x + 2.0 * pad) * scale;
+        let r = egui::Rect::from_min_size(egui::pos2(x, outer.top() + 3.0), Vec2::new(w, h - 6.0));
+        let resp = ui.interact(r, ui.id().with(("seg", i, opts.len(), outer.left() as i32, outer.top() as i32)), egui::Sense::click());
+        let on = value == *v;
+        if on {
+            ui.painter().rect_filled(r, 6.0, if resp.hovered() { pal.acc_hover } else { pal.acc });
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, 6.0, pal.line);
         }
-    });
+        let fg = if on { pal.on_acc } else if resp.hovered() { pal.ink } else { pal.mutd };
+        ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            picked = Some(*v);
+        }
+        x += w;
+    }
     picked
 }
 
@@ -315,10 +354,10 @@ pub fn stale_banner(ui: &mut Ui, pal: Palette, text: &str) {
 pub fn toggle(ui: &mut Ui, pal: Palette, on: &mut bool) -> bool {
     let size = Vec2::new(44.0, 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if *on { pal.acc } else { pal.line };
-    ui.painter().rect_filled(rect, 12.0, fill);
+    let fill = if *on { pal.acc } else { pal.inset };
+    ui.painter().rect(rect, 12.0, fill, if *on { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
     let x = if *on { rect.right() - 12.0 } else { rect.left() + 12.0 };
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 9.0, Color32::WHITE);
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, if *on { pal.on_acc } else { pal.faint });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -336,10 +375,11 @@ pub fn toggle_row(ui: &mut Ui, pal: Palette, label: &str, on: &mut bool) -> bool
     let g = elide(ui, label, 14.0, pal.ink, (w - 60.0).max(40.0));
     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, pal.ink);
     let track = egui::Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), Vec2::new(44.0, 24.0));
-    let fill = if ui.is_enabled() { if *on { pal.acc } else { pal.line } } else { pal.line };
-    ui.painter().rect_filled(track, 12.0, fill);
+    let lit = ui.is_enabled() && *on;
+    let fill = if lit { pal.acc } else { pal.inset };
+    ui.painter().rect(track, 12.0, fill, if lit { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
     let x = if *on { track.right() - 12.0 } else { track.left() + 12.0 };
-    ui.painter().circle_filled(egui::pos2(x, track.center().y), 9.0, Color32::WHITE);
+    ui.painter().circle_filled(egui::pos2(x, track.center().y), 8.0, if lit { pal.on_acc } else { pal.faint });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -471,8 +511,8 @@ pub fn checkbox(ui: &mut Ui, pal: Palette, on: &mut bool, label: &str) -> bool {
     let rect = egui::Rect::from_center_size(c, Vec2::splat(16.0));
     ui.painter().rect(rect, 3.0, if *on { pal.acc } else { pal.card }, Stroke::new(1.5, if *on { pal.acc } else { pal.line }));
     if *on {
-        ui.painter().line_segment([c + Vec2::new(-4.0, 1.0), c + Vec2::new(-1.0, 4.0)], Stroke::new(1.8, Color32::WHITE));
-        ui.painter().line_segment([c + Vec2::new(-1.0, 4.0), c + Vec2::new(5.0, -4.0)], Stroke::new(1.8, Color32::WHITE));
+        ui.painter().line_segment([c + Vec2::new(-4.0, 1.0), c + Vec2::new(-1.0, 4.0)], Stroke::new(1.8, pal.on_acc));
+        ui.painter().line_segment([c + Vec2::new(-1.0, 4.0), c + Vec2::new(5.0, -4.0)], Stroke::new(1.8, pal.on_acc));
     }
     ui.painter().text(c + Vec2::new(16.0, 0.0), egui::Align2::LEFT_CENTER, label, font(14.0), pal.ink);
     if r.hovered() {

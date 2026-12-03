@@ -63,14 +63,14 @@ pub fn theme(dark: bool) -> Theme {
     if dark {
         Theme {
             dark,
-            bg: Color32::from_rgb(0x15, 0x1E, 0x21),
-            surface: Color32::from_rgb(0x22, 0x2C, 0x30),
-            surface_hover: Color32::from_rgb(0x2C, 0x39, 0x3E),
-            field: Color32::from_rgb(0x12, 0x1A, 0x1D),
-            line: Color32::from_rgb(0x33, 0x40, 0x45),
-            ink: Color32::from_rgb(0xF2, 0xF0, 0xE8),
-            muted: Color32::from_rgb(0xA3, 0xAD, 0xAD),
-            muted_strong: Color32::from_rgb(0xC8, 0xD0, 0xCF),
+            bg: Color32::from_rgb(0x0E, 0x0F, 0x16),
+            surface: Color32::from_rgb(0x19, 0x1B, 0x27),
+            surface_hover: Color32::from_rgb(0x26, 0x29, 0x3A),
+            field: Color32::from_rgb(0x1F, 0x22, 0x31),
+            line: Color32::from_rgb(0x2E, 0x32, 0x46),
+            ink: Color32::from_rgb(0xE8, 0xE6, 0xDE),
+            muted: Color32::from_rgb(0xA6, 0xAA, 0xB8),
+            muted_strong: Color32::from_rgb(0xC8, 0xCA, 0xD4),
             warn: Color32::from_rgb(0xE8, 0xC4, 0x48),
         }
     } else {

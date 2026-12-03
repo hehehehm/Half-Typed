@@ -6,6 +6,7 @@ mod recovery;
 mod theme;
 mod ui;
 mod pages;
+mod v17;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};

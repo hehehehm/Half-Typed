@@ -69,35 +69,68 @@ impl App {
             AppsPane::Programs => {
                 let mut entries: Vec<(String, Lang)> = self.cfg.apps.iter().map(|(k, l)| (k.clone(), *l)).collect();
                 entries.sort_by(|a, b| basename(&a.0).to_lowercase().cmp(&basename(&b.0).to_lowercase()));
+                let (hidden, shown): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(id, _)| crate::app_id::is_hidden_app(id));
+                let mut drop = None;
+                let mut set = None;
                 theme::card(ui, pal, |ui| {
-                    theme::card_title(ui, pal, "Программы", Some(entries.len()));
-                    ui.label(egui::RichText::new("Нажмите на программу, чтобы сменить RU/EN.").size(12.0).color(pal.mutd));
-                    if entries.is_empty() {
+                    theme::card_title(ui, pal, "Программы", Some(shown.len()));
+                    ui.label(egui::RichText::new("Раскладка по умолчанию для каждой программы.").size(12.0).color(pal.mutd));
+                    if shown.is_empty() {
                         ui.label(egui::RichText::new("Пока нет программ. Добавьте имя или путь.").size(14.0).color(pal.mutd));
                     }
-                    let mut drop = None;
-                    let mut set = None;
-                    theme::wrap_row(ui, |ui| {
-                        for (id, lang) in &entries {
-                            let tag = if *lang == Lang::Ru { "RU" } else { "EN" };
-                            let (picked, removed) = theme::chip(ui, pal, basename(id), Some(tag));
-                            if removed {
-                                drop = Some(id.clone());
-                            } else if picked {
-                                set = Some((id.clone(), if *lang == Lang::Ru { Lang::En } else { Lang::Ru }));
-                            }
-                        }
-                    });
-                    if let Some(id) = drop {
-                        self.remember_deleted_program(&id);
-                        self.remove_app_entry(&id);
-                        changed = true;
-                    }
-                    if let Some((id, lang)) = set {
-                        self.cfg.set_layout(&id, lang);
-                        changed = true;
+                    for (id, lang) in &shown {
+                        theme::row_sep(ui, pal);
+                        program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать");
                     }
                 });
+                let open_id = ui.id().with("v17-hidden-open");
+                let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
+                theme::card(ui, pal, |ui| {
+                    let r = ui.horizontal(|ui| {
+                        let (cr, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
+                        let c = cr.center();
+                        let st = egui::Stroke::new(1.5, pal.acc);
+                        if open {
+                            ui.painter().line_segment([c + Vec2::new(-4.0, -2.0), c + Vec2::new(0.0, 2.0)], st);
+                            ui.painter().line_segment([c + Vec2::new(0.0, 2.0), c + Vec2::new(4.0, -2.0)], st);
+                        } else {
+                            ui.painter().line_segment([c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.0, 0.0)], st);
+                            ui.painter().line_segment([c + Vec2::new(2.0, 0.0), c + Vec2::new(-2.0, 4.0)], st);
+                        }
+                        ui.label(egui::RichText::new("Системные и автоматические").size(14.5).strong().color(pal.ink));
+                        ui.label(egui::RichText::new(hidden.len().to_string()).size(13.0).color(pal.faint));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new("Скрыты из основного списка").size(12.0).color(pal.faint));
+                        });
+                    });
+                    let hit = ui.interact(r.response.rect, ui.id().with("v17-hidden-hit"), egui::Sense::click());
+                    if hit.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if hit.clicked() {
+                        open = !open;
+                        ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+                    }
+                    if open {
+                        if hidden.is_empty() {
+                            theme::row_sep(ui, pal);
+                            ui.label(egui::RichText::new("Нет скрытых программ.").size(13.0).color(pal.faint));
+                        }
+                        for (id, lang) in &hidden {
+                            theme::row_sep(ui, pal);
+                            program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать");
+                        }
+                    }
+                });
+                if let Some(id) = drop {
+                    self.remember_deleted_program(&id);
+                    self.remove_app_entry(&id);
+                    changed = true;
+                }
+                if let Some((id, lang)) = set {
+                    self.cfg.set_layout(&id, lang);
+                    changed = true;
+                }
             }
             AppsPane::Exceptions => {
                 let mut list: Vec<String> = self.cfg.exception_apps.iter().cloned().collect();
@@ -109,14 +142,22 @@ impl App {
                         ui.label(egui::RichText::new("Нет исключений.").size(14.0).color(pal.mutd));
                     }
                     let mut drop = None;
-                    theme::wrap_row(ui, |ui| {
-                        for id in &list {
-                            let (_, removed) = theme::chip(ui, pal, basename(id), None);
-                            if removed {
-                                drop = Some(id.clone());
-                            }
-                        }
-                    });
+                    for id in &list {
+                        theme::row_sep(ui, pal);
+                        ui.horizontal(|ui| {
+                            app_badge(ui, pal, id);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(egui::RichText::new(basename(id)).size(14.0).monospace().color(pal.ink));
+                                ui.label(egui::RichText::new("всё отключено").size(11.5).color(pal.faint));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if theme::secondary(ui, pal, "Вернуть").clicked() {
+                                    drop = Some(id.clone());
+                                }
+                            });
+                        });
+                    }
                     if let Some(id) = drop {
                         self.remember_deleted_exception(&id);
                         self.remove_app_entry(&id);
@@ -417,19 +458,34 @@ impl App {
                 }
             });
             
-            ui.horizontal(|ui| {
-                if theme::secondary(ui, pal, "Копии в трёх местах").clicked() {
-                    self.v5.vault_pane = VaultPane::Copies;
-                }
-                if theme::secondary(ui, pal, "Ключ восстановления").clicked() {
-                    self.v5.ensure_recovery_secret();
-                    self.v5.vault_pane = VaultPane::Recovery;
-                }
-                if theme::secondary(ui, pal, "Импорт…").clicked() {
-                    self.v5.vault_pane = VaultPane::Import;
-                }
+            let slots = super::copies::inspect(&self.cfg);
+            let placed = slots.iter().filter(|s| s.kind != super::copies::SlotKind::Local && !s.path.as_os_str().is_empty()).count();
+            let stale = super::copies::copies_stale(&slots);
+            theme::card(ui, pal, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Резервные копии").size(14.5).strong().color(pal.ink));
+                    let (txt, col) = if placed == 0 {
+                        ("ещё не настроены".to_owned(), pal.faint)
+                    } else if stale {
+                        (super::copies::stale_reason(&slots).unwrap_or_else(|| "копии устарели".into()), pal.warn)
+                    } else {
+                        (format!("мест: {} · актуальны", placed + 1), pal.ok)
+                    };
+                    ui.label(egui::RichText::new(txt).size(12.0).color(col));
+                });
+                ui.horizontal(|ui| {
+                    if theme::secondary(ui, pal, "Копии в трёх местах").clicked() {
+                        self.v5.vault_pane = VaultPane::Copies;
+                    }
+                    if theme::secondary(ui, pal, "Ключ восстановления").clicked() {
+                        self.v5.ensure_recovery_secret();
+                        self.v5.vault_pane = VaultPane::Recovery;
+                    }
+                    if theme::secondary(ui, pal, "Импорт…").clicked() {
+                        self.v5.vault_pane = VaultPane::Import;
+                    }
+                });
             });
-            theme::gap(ui);
             self.vault_list_v5(ui, pal, focus);
             return;
         }
@@ -1079,6 +1135,43 @@ impl App {
             });
         });
     }
+}
+
+fn app_badge(ui: &mut egui::Ui, pal: Palette, id: &str) {
+    let name = basename(id);
+    let letter: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    let hue = name.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let cols = [pal.en, pal.acc, pal.ru, pal.ok];
+    let col = cols[(hue % 4) as usize];
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
+    let fill = egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 40);
+    let edge = egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 150);
+    ui.painter().rect(r, 9.0, fill, egui::Stroke::new(1.0, edge));
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(15.0), pal.ink);
+}
+
+fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut Option<(String, Lang)>, drop: &mut Option<String>, remove: &str) {
+    ui.horizontal(|ui| {
+        app_badge(ui, pal, id);
+        let name_w = (ui.available_width() - 260.0).max(120.0);
+        ui.allocate_ui_with_layout(Vec2::new(name_w, 40.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_width(name_w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(egui::RichText::new(basename(id)).size(14.0).monospace().color(pal.ink)).truncate());
+            if id != basename(id) {
+                ui.add(egui::Label::new(egui::RichText::new(id).size(11.5).color(pal.faint)).truncate());
+            }
+        });
+        let mut pick = lang;
+        if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+            *set = Some((id.to_owned(), pick));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if theme::muted_link(ui, pal, remove).clicked() {
+                *drop = Some(id.to_owned());
+            }
+        });
+    });
 }
 
 fn chip_row(ui: &mut egui::Ui, pal: Palette, items: &[String], drop: &mut Option<String>) {

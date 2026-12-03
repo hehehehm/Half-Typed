@@ -198,6 +198,12 @@ pub fn install_fonts_with(ctx: &egui::Context, primary: Option<egui::FontData>) 
             list.push("Hack".to_owned());
         }
     }
+    fonts.font_data.insert("cormorant".to_owned(), egui::FontData::from_static(include_bytes!("../../../assets/cormorant.ttf")));
+    let mut serif = vec!["cormorant".to_owned()];
+    if let Some(list) = fonts.families.get(&egui::FontFamily::Proportional) {
+        serif.extend(list.iter().cloned());
+    }
+    fonts.families.insert(egui::FontFamily::Name("serif".into()), serif);
     ctx.set_fonts(fonts);
 }
 

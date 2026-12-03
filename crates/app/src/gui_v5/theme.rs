@@ -53,7 +53,7 @@ impl Palette {
             Self {
                 bg: Color32::from_rgb(243, 244, 246),
                 side: Color32::from_rgb(234, 236, 240),
-                card: Color32::from_rgb(255, 255, 255),
+                card: Color32::from_rgba_unmultiplied(244, 246, 238, 70),
                 line: Color32::from_rgb(222, 225, 230),
                 ink: Color32::from_rgb(28, 30, 34),
                 mutd: Color32::from_rgb(110, 116, 126),
@@ -75,14 +75,14 @@ impl Palette {
             }
         } else {
             Self {
-                bg: Color32::from_rgb(14, 15, 22),
+                bg: Color32::from_rgb(9, 14, 22),
                 side: Color32::from_rgb(20, 22, 31),
-                card: Color32::from_rgba_unmultiplied(25, 27, 39, 236),
+                card: Color32::TRANSPARENT,
                 line: Color32::from_rgb(46, 50, 70),
                 ink: Color32::from_rgb(232, 230, 222),
                 mutd: Color32::from_rgb(166, 170, 184),
                 muted_bg: Color32::from_rgb(31, 34, 49),
-                acc: Color32::from_rgb(236, 196, 72),
+                acc: Color32::from_rgb(236, 206, 96),
                 acc_soft: Color32::from_rgba_unmultiplied(236, 196, 72, 36),
                 ok: Color32::from_rgb(104, 200, 160),
                 ok_soft: Color32::from_rgba_unmultiplied(104, 200, 160, 34),

@@ -84,27 +84,18 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
-        egui::TopBottomPanel::bottom("dock")
-            .exact_height(56.0)
-            .show_separator_line(false)
-            .frame(egui::Frame::none().fill(pal.side))
-            .show(ctx, |ui| {
-                if let Some(t) = self.dock(ui, pal) {
-                    go = Some(t);
-                }
-            });
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
-                super::v17::backdrop(ui, pal, full);
+                super::alien::paint_scene(ui, pal, full);
                 let salt = format!("v17-scroll-{:?}", self.tab as u8);
                 egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
                     let avail = ui.available_width();
                     let cw = (avail - 48.0).clamp(320.0, 780.0);
                     let side = ((avail - cw) / 2.0).max(0.0);
                     egui::Frame::none()
-                        .inner_margin(Margin { left: side, right: side, top: 18.0, bottom: 28.0 })
+                        .inner_margin(Margin { left: side, right: side, top: 18.0, bottom: 130.0 })
                         .show(ui, |ui| {
                             ui.set_width(cw);
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -129,6 +120,16 @@ impl App {
                         });
                 });
             });
+        egui::Area::new(egui::Id::new("alien-nav-layer"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(0.0, 0.0))
+            .interactable(true)
+            .show(ctx, |ui| {
+                let full = ctx.screen_rect();
+                if let Some(t) = super::alien::nav(ui, pal, full, self.tab) {
+                    go = Some(t);
+                }
+            });
         if let Some(t) = go {
             if t == Tab::Vault {
                 self.v5.vault_pane = VaultPane::Main;
@@ -145,7 +146,9 @@ impl App {
             ui.painter().circle_stroke(c, 11.0, Stroke::new(1.4, pal.acc));
             ui.painter().circle_filled(c, 5.0, pal.acc);
             ui.painter().circle_stroke(c, 17.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.acc.r(), pal.acc.g(), pal.acc.b(), 70)));
-            ui.label(egui::RichText::new("Typed").size(30.0).strong().color(pal.ink));
+            let mut job = egui::text::LayoutJob::default();
+            job.append("Typed", 0.0, egui::TextFormat { font_id: egui::FontId::proportional(30.0), color: pal.ink, italics: true, ..Default::default() });
+            ui.label(job);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let open = self.vault.is_unlocked();
                 let state = self.vault.state_text();

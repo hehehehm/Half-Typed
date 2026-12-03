@@ -84,7 +84,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
-        if let Some(t) = self.score_shell(ctx, focus, pal) {
+        if let Some(t) = self.field_shell(ctx, focus, pal) {
             if t == Tab::Vault {
                 self.v5.vault_pane = VaultPane::Main;
             }

@@ -52,15 +52,15 @@ pub fn serif(sz: f32) -> FontId {
 
 pub fn background(ui: &egui::Ui, pal: Palette, rect: Rect) {
     let dark = pal.dark;
-    let key = egui::Id::new(("score-bg", dark));
+    let key = egui::Id::new(("field-bg", dark));
     let cached: Option<egui::TextureHandle> = ui.ctx().data(|d| d.get_temp(key));
     let tex = match cached {
         Some(t) => t,
         None => {
-            let bytes: &[u8] = if dark { include_bytes!("../../../../assets/bg-score-dark.jpg") } else { include_bytes!("../../../../assets/bg-score-light.jpg") };
-            let img = image::load_from_memory(bytes).expect("score background").to_rgb8();
+            let bytes: &[u8] = if dark { include_bytes!("../../../../assets/bg-field-dark.jpg") } else { include_bytes!("../../../../assets/bg-field-light.jpg") };
+            let img = image::load_from_memory(bytes).expect("field background").to_rgb8();
             let ci = egui::ColorImage::from_rgb([img.width() as usize, img.height() as usize], img.as_raw());
-            let t = ui.ctx().load_texture(if dark { "score-dark" } else { "score-light" }, ci, egui::TextureOptions::LINEAR);
+            let t = ui.ctx().load_texture(if dark { "field-dark" } else { "field-light" }, ci, egui::TextureOptions::LINEAR);
             ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
             t
         }
@@ -328,7 +328,7 @@ pub fn annotation(ui: &egui::Ui, at: Pos2, side: Side, s: &str, sz: f32, lead: f
 
 pub fn hit(ui: &mut egui::Ui, c: Pos2, r: f32, id: &str) -> egui::Response {
     let rect = Rect::from_center_size(c, Vec2::splat(r * 2.0));
-    let resp = ui.interact(rect, ui.id().with(("score", id)), Sense::click());
+    let resp = ui.interact(rect, ui.id().with(("field", id)), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -370,7 +370,7 @@ pub fn nav(ui: &mut egui::Ui, m: &Map, current: Tab, ink: Ink) -> Option<Tab> {
         let w = widths[i];
         let c = Pos2::new(x + w / 2.0, y);
         let rect = Rect::from_center_size(c, Vec2::new(w + 8.0, sz + 12.0));
-        let resp = ui.interact(rect, ui.id().with(("score-nav", i)), Sense::click());
+        let resp = ui.interact(rect, ui.id().with(("field-nav", i)), Sense::click());
         let on = *t == current;
         let col = if on { PING } else if resp.hovered() { ink.pale } else { ink.note };
         label(ui, c, Align2::CENTER_CENTER, l, sz, col, ink);
@@ -401,6 +401,64 @@ pub const AQUA: Color32 = Color32::from_rgb(58, 140, 148);
 pub const COPPER: Color32 = Color32::from_rgb(176, 114, 64);
 pub const ROSE: Color32 = Color32::from_rgb(196, 120, 130);
 pub const DUST: Color32 = Color32::from_rgb(86, 82, 70);
+pub const MAGENTA: Color32 = Color32::from_rgb(255, 62, 148);
+pub const SILVER: Color32 = Color32::from_rgb(196, 206, 220);
+
+pub fn pole(p: &egui::Painter, c: Pos2, r: f32, col: Color32, on: bool, light: bool) {
+    let base = if light { Color32::from_rgb(236, 238, 244) } else { Color32::from_rgb(7, 8, 14) };
+    p.circle_filled(c, r * 1.9, alpha(col, if light { 40 } else { 34 }));
+    p.circle_filled(c, r * 1.35, alpha(col, if light { 60 } else { 50 }));
+    if on {
+        p.circle_filled(c, r, mix(base, col, 0.55));
+        p.circle_stroke(c, r, Stroke::new(1.4, col));
+        p.circle_filled(c, r * 0.38, col);
+    } else {
+        p.circle_stroke(c, r, Stroke::new(1.2, col));
+        p.line_segment([Pos2::new(c.x - r * 0.7, c.y - r * 0.7), Pos2::new(c.x + r * 0.7, c.y + r * 0.7)], Stroke::new(1.0, col));
+    }
+}
+
+pub fn gyre(p: &egui::Painter, c: Pos2, r: f32, layout: &str, active: bool, mag: Color32, silver: Color32, light: bool) {
+    let col = if active { mag } else { silver };
+    let lobes: Vec<(f32, f32)> = if layout == "AUTO" { vec![(-0.36, -1.0), (0.36, 1.0)] } else if layout == "RU" { vec![(0.0, -1.0)] } else { vec![(0.0, 1.0)] };
+    for (off, sign) in lobes {
+        let lc = Pos2::new(c.x + off * r, c.y);
+        let rr = if layout == "AUTO" { r * 0.6 } else { r };
+        for k in 0..3 {
+            let rad = rr * (0.45 + k as f32 * 0.24);
+            let pts: Vec<Pos2> = (0..=48)
+                .map(|i| {
+                    let t = i as f32 / 48.0;
+                    let a = sign * t * 2.2 * std::f32::consts::TAU + k as f32 * 0.9;
+                    let q = rad * (1.0 - 0.55 * t);
+                    Pos2::new(lc.x + q * a.cos(), lc.y + q * 0.92 * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(if k == 0 { 1.4 } else { 0.9 }, alpha(col, 210 - k as u8 * 40))));
+        }
+    }
+    p.circle_stroke(c, r * 1.06, Stroke::new(0.9, alpha(silver, 150)));
+    if active {
+        p.circle_stroke(c, r * 1.18, Stroke::new(1.1, alpha(col, 170)));
+    }
+    let _ = light;
+}
+
+pub fn root_stream(p: &egui::Painter, m: &Map, pts: &[(f32, f32)], live: bool, mag: Color32, silver: Color32) {
+    let col = if live { mag } else { alpha(silver, 150) };
+    let mapped: Vec<Pos2> = pts.iter().map(|(x, y)| m.p(*x, *y)).collect();
+    let mut out = Vec::new();
+    for i in 0..mapped.len() - 1 {
+        let a = mapped[i];
+        let b = mapped[i + 1];
+        for k in 0..=8 {
+            let t = k as f32 / 8.0;
+            let wob = (t * std::f32::consts::PI).sin() * 3.0 * m.s * if i % 2 == 0 { 1.0 } else { -1.0 };
+            out.push(Pos2::new(a.x + (b.x - a.x) * t + wob, a.y + (b.y - a.y) * t));
+        }
+    }
+    p.add(egui::Shape::line(out, Stroke::new(if live { 2.2 } else { 1.2 }, col)));
+}
 
 pub fn staff_col(light: bool) -> Color32 {
     if light { Color32::from_rgb(150, 104, 52) } else { mix(COPPER, BRASS, 0.28) }
@@ -618,7 +676,7 @@ fn lang_name(l: Option<Lang>) -> &'static str {
 }
 
 impl crate::gui::App {
-    pub(super) fn score_shell(&mut self, ctx: &egui::Context, focus: &crate::gui::Focus, pal: Palette) -> Option<Tab> {
+    pub(super) fn field_shell(&mut self, ctx: &egui::Context, focus: &crate::gui::Focus, pal: Palette) -> Option<Tab> {
         let mut go = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::none())
@@ -630,17 +688,17 @@ impl crate::gui::App {
                 let subtab = self.tab == Tab::Vault && self.v5.vault_pane != super::VaultPane::Main;
                 let custom = !subtab && self.tab != Tab::Donate;
                 if custom && self.tab == Tab::Home {
-                    if let Some(t) = self.score_home(ui, &m, focus, ink) {
+                    if let Some(t) = self.field_home(ui, &m, focus, ink) {
                         go = Some(t);
                     }
                 } else if custom && self.tab == Tab::Words {
-                    self.score_words(ui, &m, ink);
+                    self.field_words(ui, &m, ink);
                 } else if custom && self.tab == Tab::Settings {
-                    self.score_settings(ui, &m, ink);
+                    self.field_settings(ui, &m, ink);
                 } else if custom && self.tab == Tab::Vault {
-                    self.score_vault(ui, &m, ink);
+                    self.field_vault(ui, &m, ink);
                 } else if custom && self.tab == Tab::Apps {
-                    if let Some(t) = self.score_programs(ui, &m, ink) {
+                    if let Some(t) = self.field_programs(ui, &m, ink) {
                         go = Some(t);
                     }
                 } else {
@@ -649,7 +707,7 @@ impl crate::gui::App {
                     let plate = content.shrink2(Vec2::new(m.r(40.0), m.r(8.0))).with_max_y(full.bottom() - m.r(16.0));
                     let inner = plate.shrink(m.r(18.0));
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
-                    egui::ScrollArea::vertical().id_salt(format!("score-scroll-{:?}-{:?}", self.tab as u8, self.v5.vault_pane as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
+                    egui::ScrollArea::vertical().id_salt(format!("field-scroll-{:?}-{:?}", self.tab as u8, self.v5.vault_pane as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
                         ui.set_width(ui.available_width());
                         if self.tab == Tab::Vault {
                             self.vault_v5(ui, pal, focus);
@@ -663,11 +721,11 @@ impl crate::gui::App {
                     });
                 }
                 let sub = match self.tab {
-                    Tab::Home => "партитура присутствия  ·  ритмическое кодирование  ·  состояние = звучание и пауза",
-                    Tab::Apps => "программы как голоса  ·  скрытые — в кулисе",
-                    Tab::Words => "словарь  ·  мотивы слов",
-                    Tab::Settings => "настройки  ·  партитура параметров",
-                    Tab::Vault => "сейф как система под скобкой  ·  запись — аккорд",
+                    Tab::Home => "ядро поля  ·  текущая память  ·  узлы давления как сжатые вихри",
+                    Tab::Apps => "программы как вихри  ·  скрытые — в клетке Фарадея",
+                    Tab::Words => "словарь  ·  узлы слов",
+                    Tab::Settings => "настройки  ·  поле параметров",
+                    Tab::Vault => "сейф как магнитная ловушка  ·  записи — сгустки",
                     Tab::Donate => "о программе",
                 };
                 head(ui, &m, 48.0, 40.0, Some(sub), ink);
@@ -678,40 +736,30 @@ impl crate::gui::App {
         go
     }
 
-    fn score_home(&mut self, ui: &mut egui::Ui, m: &Map, focus: &crate::gui::Focus, ink: Ink) -> Option<Tab> {
+    fn field_home(&mut self, ui: &mut egui::Ui, m: &Map, focus: &crate::gui::Focus, ink: Ink) -> Option<Tab> {
         let mut save = false;
         let mut go = None;
         let p = ui.painter().clone();
         let s = m.s;
-        let sy = 280.0;
-        let scol = staff_col(ink.light);
-        staff(&p, m.p(60.0, sy), 840.0 * m.sx, 5, 9.0 * m.sy, scol, 1.05, true);
-        ostinato(&p, m, 60.0, sy, 840.0, 9.0, 101, ink.light);
+        let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+        let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
 
-        let rose = if ink.light { Color32::from_rgb(170, 80, 96) } else { ROSE };
-        let top = sy - 18.0 - 9.0 * 2.0;
-        let bot = sy + 18.0 + 9.0 * 2.0;
-        for (x0, x1) in [(64.0, 250.0), (275.0, 390.0), (420.0, 510.0), (530.0, 575.0), (600.0, 660.0)] {
-            bracket(&p, m.p(x0, 0.0).x, m.p(x1, 0.0).x, m.p(0.0, top).y, 9.0 * s, rose);
+        let core = m.p(470.0, 345.0);
+        for (rr, col, wd) in [(175.0, alpha(silver, 120), 1.0), (95.0, alpha(silver, 140), 1.0), (130.0, mag, 2.4)] {
+            p.circle_stroke(core, m.r(rr), Stroke::new(wd, col));
         }
-        for (x0, x1) in [(70.0, 150.0), (170.0, 330.0), (350.0, 550.0), (600.0, 690.0), (715.0, 880.0)] {
-            bracket(&p, m.p(x0, 0.0).x, m.p(x1, 0.0).x, m.p(0.0, bot).y, -9.0 * s, rose);
-        }
+        pole(&p, core, m.r(13.0), mag, true, ink.light);
+        p.line_segment([Pos2::new(core.x - m.r(6.0), core.y), Pos2::new(core.x + m.r(6.0), core.y)], Stroke::new(1.4, Color32::from_rgb(240, 236, 244)));
+        p.line_segment([Pos2::new(core.x, core.y - m.r(6.0)), Pos2::new(core.x, core.y + m.r(6.0))], Stroke::new(1.4, Color32::from_rgb(240, 236, 244)));
 
         let paused = self.cfg.paused;
-        let tc = m.p(150.0, sy);
-        nhead(&p, tc, 8.0 * s, !paused, mix(CORAL, BRASS, 0.25));
-        let on_note = Ink { pale: Color32::from_rgb(244, 238, 226), note: Color32::from_rgb(230, 222, 208), halo: Color32::from_rgba_unmultiplied(40, 20, 24, 200), ..ink };
-        label(ui, tc, Align2::CENTER_CENTER, "Typed", m.r(13.0).max(11.0), on_note.pale, on_note);
-        let tresp = hit(ui, tc, m.r(16.0), "typed-note");
+        let tresp = hit(ui, core, m.r(22.0), "typed-core");
         if tresp.clicked() {
             self.cfg.paused = !paused;
             save = true;
         }
-        p.line_segment([m.p(150.0, bot + 10.0), m.p(150.0, 322.0)], Stroke::new(0.7, ink.note));
-        p.circle_filled(m.p(150.0, 326.0), 2.2 * s, BRASS);
-        let status = if paused { "Typed на паузе  ·  остинато молчит" } else { "Typed включён  ·  остинато плотное, звук свежий" };
-        label(ui, m.p(40.0, 345.0), Align2::LEFT_CENTER, status, m.r(13.0).max(11.0), if paused { ink.note } else { ink.pale }, ink);
+        let status = if paused { "Typed на паузе  ·  ядро затихло" } else { "Typed включён  ·  ядро — плотный источник, пульс ровный" };
+        label(ui, m.p(470.0, 118.0), Align2::CENTER_CENTER, status, m.r(13.0).max(11.0), if paused { ink.note } else { ink.pale }, ink);
 
         let app = focus.app.clone();
         let mut lang = focus.layout;
@@ -727,23 +775,24 @@ impl crate::gui::App {
             Some(Lang::En) => "EN",
             None => "AUTO",
         };
-        layout_voice(&p, m, 560.0, sy, 9.0, lay, true);
+        let sat = m.p(740.0, 300.0);
+        gyre(&p, sat, m.r(52.0), lay, true, mag, silver, ink.light);
         let l1 = if remembered { format!("{name} · раскладка запомнена") } else { format!("{name} · раскладка не запомнена") };
-        let stemtxt = match lang {
-            Some(Lang::Ru) => "штиль вниз = RU",
-            Some(Lang::En) => "штиль вверх = EN",
-            None => "интервал = Авто",
+        let twist = match lang {
+            Some(Lang::Ru) => "кручение влево = RU",
+            Some(Lang::En) => "кручение вправо = EN",
+            None => "два вихря = Авто",
         };
-        annotation(ui, m.p(600.0, top - 30.0), Side::T, &format!("{l1}\n{stemtxt}"), m.r(12.0).max(10.0), m.r(10.0), ink.pale, ink);
+        annotation(ui, m.p(740.0, 362.0), Side::B, &format!("{l1}\n{twist}"), m.r(12.0).max(10.0), m.r(8.0), ink.pale, ink);
         for (i, (l, lab)) in [(Lang::Ru, "RU"), (Lang::En, "EN")].iter().enumerate() {
-            let hc = m.p(800.0 + i as f32 * 40.0, top - 26.0);
+            let hc = m.p(706.0 + i as f32 * 68.0, 420.0);
             let on = lang == Some(*l);
-            let rect = Rect::from_center_size(hc, Vec2::new(m.r(34.0), m.r(22.0)));
-            let resp = ui.interact(rect, ui.id().with(("score-lang", i)), Sense::click());
-            let col = if on { BRASS } else if resp.hovered() { ink.pale } else { ink.note };
+            let rect = Rect::from_center_size(hc, Vec2::new(m.r(40.0), m.r(22.0)));
+            let resp = ui.interact(rect, ui.id().with(("field-lang", i)), Sense::click());
+            let col = if on { mag } else if resp.hovered() { ink.pale } else { ink.note };
             label(ui, hc, Align2::CENTER_CENTER, lab, m.r(14.0).max(11.0), col, ink);
             if on {
-                el(ui.painter(), hc, m.r(19.0), m.r(11.0), None, Some((BRASS, 1.1)));
+                el(ui.painter(), hc, m.r(19.0), m.r(11.0), None, Some((mag, 1.1)));
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -757,81 +806,65 @@ impl crate::gui::App {
             }
         }
 
-        let row = 400.0;
-        let typo = m.p(300.0, row);
+        let typo = m.p(310.0, 255.0);
         let fix = self.cfg.fix_typos;
-        let tcol = if fix { CORAL } else { alpha(ink.note, 140) };
-        stemmed(&p, typo, false, fix, tcol, 16.0 * s, 4.6 * s);
-        mordent(&p, Pos2::new(typo.x, typo.y - 22.0 * s), if fix { BRASS } else { alpha(ink.note, 140) }, 10.0 * s);
-        let tt = if fix { "опечатки · мордент = вкл" } else { "опечатки · мордент снят" };
-        annotation(ui, Pos2::new(typo.x - 14.0 * s, typo.y), Side::L, if fix { "опечатки ·\nмордент = вкл" } else { "опечатки ·\nмордент снят" }, m.r(12.0).max(10.0), m.r(8.0), ink.pale, ink);
-        let tresp = hit(ui, typo, m.r(24.0), "typo");
-        if tresp.clicked() {
+        pole(&p, typo, m.r(11.0), if fix { mag } else { alpha(silver, 150) }, fix, ink.light);
+        p.circle_stroke(typo, m.r(24.0), Stroke::new(0.9, if fix { mag } else { alpha(silver, 120) }));
+        annotation(ui, Pos2::new(typo.x - m.r(28.0), typo.y), Side::L, if fix { "опечатки · сжатие = вкл" } else { "опечатки · сжатие снято" }, m.r(12.0).max(10.0), m.r(6.0), ink.pale, ink);
+        if hit(ui, typo, m.r(24.0), "typo").clicked() {
             self.cfg.fix_typos = !fix;
             save = true;
         }
 
+        let memc = m.p(520.0, 145.0);
         let mem = self.cfg.auto_learn;
-        let mcol = if mem { AQUA } else { alpha(ink.note, 140) };
-        let m0 = m.p(460.0, row);
-        let m1 = m.p(478.0, row - 2.0);
-        stemmed(&p, m0, true, mem, mcol, 16.0 * s, 4.6 * s);
-        stemmed(&p, m1, true, mem, mcol, 16.0 * s, 4.6 * s);
-        slur(&p, m0.x - 10.0 * s, m0.y + 10.0 * s, m1.x + 12.0 * s, m0.y + 10.0 * s, mcol, 8.0 * s);
-        let mt = if mem { "память раскладки · лига = вкл" } else { "память раскладки · лига снята" };
-        annotation(ui, Pos2::new(m0.x + 8.0 * s, m0.y + 18.0 * s), Side::B, mt, m.r(12.0).max(10.0), m.r(8.0), ink.pale, ink);
-        let mresp = ui.interact(Rect::from_center_size(m0, Vec2::new(m.r(60.0), m.r(44.0))), ui.id().with("score-mem"), Sense::click());
-        if mresp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if mresp.clicked() {
+        pole(&p, memc, m.r(10.0), if mem { mag } else { alpha(silver, 150) }, mem, ink.light);
+        p.circle_stroke(memc, m.r(22.0), Stroke::new(0.9, if mem { mag } else { alpha(silver, 120) }));
+        annotation(ui, Pos2::new(memc.x + m.r(26.0), memc.y - m.r(6.0)), Side::R, if mem { "память раскладки · сжатие = вкл" } else { "память раскладки · сжатие снято" }, m.r(12.0).max(10.0), m.r(6.0), ink.pale, ink);
+        if hit(ui, memc, m.r(22.0), "mem").clicked() {
             self.cfg.auto_learn = !mem;
             save = true;
         }
 
-        let dyns = [(660.0, "p", Boldness::Cautious), (700.0, "mf", Boldness::Typical), (740.0, "f", Boldness::Bold)];
-        for (i, (x, mark, b)) in dyns.iter().enumerate() {
-            let c = m.p(*x, row);
+        let rings = [(64.0, Boldness::Cautious), (88.0, Boldness::Typical), (112.0, Boldness::Bold)];
+        for (i, (rr, b)) in rings.iter().enumerate() {
             let on = self.cfg.boldness == *b;
-            let col = if on { BRASS } else { mix(DUST, ink.note, 0.5) };
-            text(ui.painter(), c, Align2::CENTER_CENTER, mark, serif(if on { m.r(19.0) } else { m.r(15.0) }), col, ink);
             if on {
-                el(ui.painter(), c, m.r(17.0), m.r(13.0), None, Some((mix(BRASS, ink.note, 0.35), 0.9)));
+                p.circle_stroke(core, m.r(*rr), Stroke::new(2.0, mag));
             }
-            let resp = hit(ui, c, m.r(18.0), &format!("dyn{i}"));
+            let hc = Pos2::new(core.x + m.r(*rr) * 0.7071, core.y + m.r(*rr) * 0.7071);
+            let resp = hit(ui, hc, m.r(14.0), &format!("conf{i}"));
             if resp.clicked() {
                 self.cfg.boldness = *b;
                 save = true;
             }
         }
         let bname = match self.cfg.boldness {
-            Boldness::Cautious => ("осторожно", "p"),
-            Boldness::Typical => ("обычно", "mf"),
-            Boldness::Bold => ("смело", "f"),
+            Boldness::Cautious => "осторожно",
+            Boldness::Typical => "обычно",
+            Boldness::Bold => "смело",
         };
-        annotation(ui, m.p(636.0, row), Side::L, &format!("уверенность · {}\nдинамика {}", bname.0, bname.1), m.r(12.0).max(10.0), m.r(8.0), ink.pale, ink);
+        annotation(ui, m.p(560.0, 440.0), Side::R, &format!("уверенность · {bname}\nсреднее кольцо сжато"), m.r(11.5).max(9.5), m.r(8.0), ink.pale, ink);
 
         let ac = self.cfg.autocorrect;
-        let pc = m.p(820.0, 470.0);
-        let pcol = if ac { AQUA } else { alpha(ink.note, 140) };
-        text(ui.painter(), pc, Align2::LEFT_CENTER, "Ped.", serif(m.r(13.0)), pcol, ink);
-        p.line_segment([Pos2::new(pc.x, pc.y + 8.0 * s), Pos2::new(pc.x + 28.0 * s, pc.y + 8.0 * s)], Stroke::new(1.0, pcol));
-        let wt = if ac { "исправлять раскладку · органный пункт не снимается" } else { "исправлять раскладку · педаль снята" };
-        annotation(ui, Pos2::new(pc.x - 2.0 * s, pc.y), Side::L, wt, m.r(11.5).max(9.5), m.r(8.0), ink.pale, ink);
-        let wresp = ui.interact(Rect::from_center_size(Pos2::new(pc.x + 14.0 * s, pc.y), Vec2::new(m.r(50.0), m.r(26.0))), ui.id().with("score-auto"), Sense::click());
-        if wresp.clicked() {
+        let r1 = m.p(380.0, 560.0);
+        root_stream(&p, m, &[(470.0, 520.0), (440.0, 540.0), (380.0, 560.0)], ac, mag, silver);
+        pole(&p, r1, m.r(7.0), if ac { mag } else { alpha(silver, 150) }, ac, ink.light);
+        annotation(ui, Pos2::new(r1.x - m.r(12.0), r1.y + m.r(4.0)), Side::L, if ac { "с Windows · живой поток" } else { "с Windows · поток затух" }, m.r(11.5).max(9.5), m.r(6.0), ink.pale, ink);
+        if hit(ui, r1, m.r(18.0), "root").clicked() {
             self.cfg.autocorrect = !ac;
             save = true;
         }
 
-        let rc = m.p(820.0, 515.0);
-        qrest(&p, rc, mix(DUST, ink.note, 0.35), 13.0 * s);
+        let r2 = m.p(600.0, 560.0);
+        root_stream(&p, m, &[(510.0, 515.0), (550.0, 540.0), (600.0, 560.0)], false, mag, silver);
+        pole(&p, r2, m.r(6.0), alpha(silver, 150), false, ink.light);
         let state = self.vault.state_text();
-        annotation(ui, Pos2::new(rc.x - 2.0 * s, rc.y), Side::L, &format!("сейф · {state}"), m.r(12.0).max(10.0), m.r(8.0), ink.pale, ink);
-        let sresp2 = hit(ui, rc, m.r(20.0), "vault-rest");
-        if sresp2.clicked() {
+        annotation(ui, Pos2::new(r2.x + m.r(12.0), r2.y + m.r(4.0)), Side::R, &format!("сейф · {state}"), m.r(11.5).max(9.5), m.r(6.0), ink.pale, ink);
+        if hit(ui, r2, m.r(18.0), "vault-root").clicked() {
             go = Some(Tab::Vault);
         }
+        let _ = s;
 
         if save {
             self.save();
@@ -864,7 +897,7 @@ fn text_field(ui: &mut egui::Ui, r: Rect, value: &mut String, hint: &str, ink: I
 }
 
 impl crate::gui::App {
-    fn score_programs(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) -> Option<Tab> {
+    fn field_programs(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) -> Option<Tab> {
         let mut changed = false;
         let p = ui.painter().clone();
         let s = m.s;
@@ -882,7 +915,7 @@ impl crate::gui::App {
         for (i, (is_exc, lab)) in panes.iter().enumerate() {
             let g = ui.fonts(|f| f.layout_no_wrap(lab.clone(), FontId::proportional(m.r(12.0).max(10.5)), ink.pale));
             let r = Rect::from_min_size(Pos2::new(px, m.p(0.0, 98.0).y - m.r(10.0)), Vec2::new(g.size().x + 6.0, m.r(20.0)));
-            let resp = ui.interact(r, ui.id().with(("score-pane", i)), Sense::click());
+            let resp = ui.interact(r, ui.id().with(("field-pane", i)), Sense::click());
             let on = *is_exc == exceptions;
             let col = if on { PING } else if resp.hovered() { ink.pale } else { ink.note };
             label(ui, r.center(), Align2::CENTER_CENTER, lab, m.r(12.0).max(10.5), col, ink);
@@ -907,7 +940,7 @@ impl crate::gui::App {
             for (i, (mode, lab)) in modes.iter().enumerate() {
                 let c = m.p(580.0 + i as f32 * 30.0, 98.0);
                 let r = Rect::from_center_size(c, Vec2::new(m.r(26.0), m.r(20.0)));
-                let resp = ui.interact(r, ui.id().with(("score-addmode", i)), Sense::click());
+                let resp = ui.interact(r, ui.id().with(("field-addmode", i)), Sense::click());
                 let on = self.app_mode == *mode;
                 label(ui, c, Align2::CENTER_CENTER, lab, m.r(12.0).max(10.5), if on { PING } else { ink.note }, ink);
                 if resp.clicked() {
@@ -917,7 +950,7 @@ impl crate::gui::App {
         }
         let ac = m.p(if exceptions { 580.0 } else { 660.0 }, 98.0);
         let ar = Rect::from_center_size(ac, Vec2::new(m.r(76.0), m.r(22.0)));
-        let aresp = ui.interact(ar, ui.id().with("score-add"), Sense::click());
+        let aresp = ui.interact(ar, ui.id().with("field-add"), Sense::click());
         bloom(&p, Pos2::new(ar.left() + m.r(6.0), ac.y), m.r(5.0), PING, false, ink.light);
         label(ui, Pos2::new(ar.left() + m.r(16.0), ac.y), Align2::LEFT_CENTER, "вписать", m.r(12.0).max(10.5), if aresp.hovered() { PING } else { ink.pale }, ink);
         if aresp.clicked() || submit {
@@ -934,7 +967,7 @@ impl crate::gui::App {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(clip).layout(egui::Layout::top_down(egui::Align::Min)));
         let mut drop = None;
         let mut set = None;
-        egui::ScrollArea::vertical().id_salt("score-prog-list").auto_shrink([false, false]).show(&mut child, |ui| {
+        egui::ScrollArea::vertical().id_salt("field-prog-list").auto_shrink([false, false]).show(&mut child, |ui| {
             let h = (top - 124.0 + step * (n.max(1) as f32 - 1.0) + (612.0 - bottom) + 40.0) * m.sy;
             let (area, _) = ui.allocate_exact_size(Vec2::new(clip.width(), h), Sense::hover());
             let p = ui.painter().clone();
@@ -971,7 +1004,7 @@ impl crate::gui::App {
                     for (j, (l, lab)) in [(Lang::Ru, "RU"), (Lang::En, "EN")].iter().enumerate() {
                         let lc = Pos2::new(rx + m.r(12.0) + j as f32 * m.r(26.0), c.y + m.r(26.0));
                         let lr = Rect::from_center_size(lc, Vec2::new(m.r(24.0), m.r(18.0)));
-                        let lresp = ui.interact(lr, ui.id().with(("score-proglang", i, j)), Sense::click());
+                        let lresp = ui.interact(lr, ui.id().with(("field-proglang", i, j)), Sense::click());
                         let on = *lang == Some(*l);
                         label(ui, lc, Align2::CENTER_CENTER, lab, m.r(11.0).max(9.5), if on { PING } else if lresp.hovered() { ink.pale } else { ink.note }, ink);
                         if lresp.clicked() && !on {
@@ -982,7 +1015,7 @@ impl crate::gui::App {
                 }
                 let dc = Pos2::new(rx + m.r(30.0), c.y + m.r(26.0));
                 let dr = Rect::from_center_size(dc, Vec2::new(m.r(60.0), m.r(18.0)));
-                let dresp = ui.interact(dr, ui.id().with(("score-progdrop", i)), Sense::click());
+                let dresp = ui.interact(dr, ui.id().with(("field-progdrop", i)), Sense::click());
                 let dlab = if exceptions { "вернуть" } else { "вынести" };
                 label(ui, dc, Align2::CENTER_CENTER, dlab, m.r(11.0).max(9.5), if dresp.hovered() { PING } else { ink.note }, ink);
                 if dresp.clicked() {
@@ -1021,7 +1054,7 @@ impl crate::gui::App {
         if exc.is_empty() {
             label(ui, Pos2::new(lk.left() + lk.width() * 0.1, lk.top() + lk.height() * 0.5), Align2::LEFT_CENTER, "пусто · tacet", m.r(10.5).max(9.0), ink.note, ink);
         }
-        let lkr = ui.interact(lk, ui.id().with("score-locker"), Sense::click());
+        let lkr = ui.interact(lk, ui.id().with("field-locker"), Sense::click());
         if lkr.clicked() {
             self.apps_pane = crate::gui::AppsPane::Exceptions;
         }
@@ -1029,11 +1062,11 @@ impl crate::gui::App {
         let sb = Rect::from_min_max(m.p(540.0, 330.0), m.p(920.0, 600.0));
         plate_box(&p, sb, ink, mix(COPPER, DUST, 0.25), m.r(5.0));
         p.line_segment([Pos2::new(sb.left() + m.r(8.0), sb.top()), Pos2::new(sb.right() - m.r(8.0), sb.top())], Stroke::new(1.4, mix(COPPER, BRASS, 0.3)));
-        let open_id = ui.id().with("score-hidden-open");
+        let open_id = ui.id().with("field-hidden-open");
         let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(true);
         label(ui, Pos2::new(sb.left() + m.r(16.0), sb.top() + m.r(16.0)), Align2::LEFT_CENTER, &format!("системные и автоматические · {} скрыты", hidden.len()), m.r(11.5).max(9.5), ink.pale, ink);
         let tog = Rect::from_min_size(Pos2::new(sb.right() - m.r(120.0), sb.top() + m.r(6.0)), Vec2::new(m.r(110.0), m.r(20.0)));
-        let tresp = ui.interact(tog, ui.id().with("score-hidden-toggle"), Sense::click());
+        let tresp = ui.interact(tog, ui.id().with("field-hidden-toggle"), Sense::click());
         label(ui, tog.center(), Align2::CENTER_CENTER, if open { "закрыть кулису" } else { "открыть кулису" }, m.r(10.5).max(9.0), if tresp.hovered() { PING } else { ink.note }, ink);
         if tresp.clicked() {
             open = !open;
@@ -1073,7 +1106,7 @@ impl crate::gui::App {
 fn link_label(ui: &mut egui::Ui, c: Pos2, text: &str, sz: f32, on: bool, ink: Ink, id: impl std::hash::Hash) -> bool {
     let g = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), FontId::proportional(sz), ink.pale));
     let r = Rect::from_center_size(c, g.size() + Vec2::new(10.0, 8.0));
-    let resp = ui.interact(r, ui.id().with(("score-link", id)), Sense::click());
+    let resp = ui.interact(r, ui.id().with(("field-link", id)), Sense::click());
     let col = if on { PING } else if resp.hovered() { ink.pale } else { ink.note };
     label(ui, c, Align2::CENTER_CENTER, text, sz, col, ink);
     if on {
@@ -1101,10 +1134,10 @@ fn node(ui: &mut egui::Ui, c: Pos2, r: f32, on: bool, ink: Ink, id: impl std::ha
 }
 
 impl crate::gui::App {
-    fn score_words(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+    fn field_words(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
         let p = ui.painter().clone();
         let s = m.s;
-        let group_id = ui.id().with("score-word-group");
+        let group_id = ui.id().with("field-word-group");
         let mut group: u8 = ui.ctx().data(|d| d.get_temp(group_id)).unwrap_or(0);
         let groups = ["свои", "пропуск", "без опечаток"];
         let hints = [
@@ -1154,7 +1187,7 @@ impl crate::gui::App {
         let clip = Rect::from_min_max(m.p(30.0, 142.0), m.p(940.0, 625.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(clip).layout(egui::Layout::top_down(egui::Align::Min)));
         let mut drop = None;
-        egui::ScrollArea::vertical().id_salt("score-words").auto_shrink([false, false]).show(&mut child, |ui| {
+        egui::ScrollArea::vertical().id_salt("field-words").auto_shrink([false, false]).show(&mut child, |ui| {
             let per_col = 6usize;
             let cols = 3usize;
             let rows_total = (list.len() + cols - 1) / cols;
@@ -1207,7 +1240,7 @@ fn echogram_box(p: &egui::Painter, r: Rect, ink: Ink, s: f32) {
 }
 
 impl crate::gui::App {
-    fn score_settings(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+    fn field_settings(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
         use crate::gui::HotkeySlot;
         let p = ui.painter().clone();
         let s = m.s;
@@ -1296,7 +1329,7 @@ impl crate::gui::App {
             };
             let shown = if capturing { "нажмите сочетание…".to_string() } else { text };
             let tr = annotation(ui, Pos2::new(c.x + m.r(22.0), c.y), Side::R, &format!("{lab}\n{shown}"), small, m.r(10.0), if capturing { PING } else { ink.pale }, ink);
-            let resp = ui.interact(tr.expand(4.0).union(Rect::from_center_size(c, Vec2::splat(m.r(30.0)))), ui.id().with(("score-hk", i)), Sense::click());
+            let resp = ui.interact(tr.expand(4.0).union(Rect::from_center_size(c, Vec2::splat(m.r(30.0)))), ui.id().with(("field-hk", i)), Sense::click());
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -1418,27 +1451,27 @@ enum VEntry {
 }
 
 impl crate::gui::App {
-    fn score_vault(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+    fn field_vault(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
         use crate::vault_ui::Edit;
         if !matches!(self.vault.edit, Edit::None) {
             let plate = Rect::from_min_max(m.p(120.0, 90.0), m.p(840.0, 625.0));
             plate_box(ui.painter(), plate, ink, ink.plate_line, m.r(8.0));
             let inner = plate.shrink(m.r(20.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
-            egui::ScrollArea::vertical().id_salt("score-vedit").auto_shrink([false, false]).show(&mut child, |ui| {
+            egui::ScrollArea::vertical().id_salt("field-vedit").auto_shrink([false, false]).show(&mut child, |ui| {
                 self.vault_v5(ui, super::theme::Palette::new(ink.light), &crate::gui::Focus { app: None, layout: None, title: None, domain: None });
             });
             return;
         }
         self.vault.adopt_session();
         if !self.vault.is_unlocked() {
-            self.score_pin(ui, m, ink);
+            self.field_pin(ui, m, ink);
             return;
         }
-        self.score_vault_open(ui, m, ink);
+        self.field_vault_open(ui, m, ink);
     }
 
-    fn score_pin(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+    fn field_pin(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
         let p = ui.painter().clone();
         let s = m.s;
         let exists = self.vault.path.exists();
@@ -1527,7 +1560,7 @@ impl crate::gui::App {
         label(ui, m.p(480.0, 575.0), Align2::CENTER_CENTER, "последовательность долей = ключ  ·  нет ряда клеток, нет кнопок", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
     }
 
-    fn score_vault_open(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
+    fn field_vault_open(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
         use crate::vault_ui::Edit;
         let p = ui.painter().clone();
         let s = m.s;
@@ -1540,7 +1573,7 @@ impl crate::gui::App {
                 entries.push((VEntry::Card(i), c.label.clone(), "карта".into()));
             }
         }
-        let sel_id = ui.id().with("score-vault-sel");
+        let sel_id = ui.id().with("field-vault-sel");
         let mut sel: usize = ui.ctx().data(|d| d.get_temp(sel_id)).unwrap_or(0);
         if sel >= entries.len() {
             sel = 0;

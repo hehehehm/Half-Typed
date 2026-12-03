@@ -40,6 +40,7 @@ pub struct Controller {
     launches_dirty: bool,
     last_launch_save: Instant,
     last_correction: Option<(String, String)>,
+    reapply: Option<Lang>,
 }
 
 impl Controller {
@@ -66,6 +67,7 @@ impl Controller {
             launches_dirty: false,
             last_launch_save: Instant::now(),
             last_correction: None,
+            reapply: None,
         }
     }
 
@@ -140,6 +142,7 @@ impl Controller {
         if is_hidden_app(app) {
             return;
         }
+        self.reload_now();
         if self.config.layout_for(app).is_some() {
             if self.config.prefer_app_path(app) {
                 self.save();
@@ -167,6 +170,7 @@ impl Controller {
 
     fn flush_launches(&mut self) {
         if self.launches_dirty && self.last_launch_save.elapsed() >= Duration::from_secs(8) {
+            self.reload_now();
             self.save();
         }
     }
@@ -176,10 +180,15 @@ impl Controller {
             return;
         }
         self.last_reload_check = Instant::now();
-        let Some(p) = &self.path else { return };
-        let mtime = std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+        self.reload_now();
+    }
+
+    fn reload_now(&mut self) {
+        let Some(p) = self.path.clone() else { return };
+        let before = self.app.as_deref().and_then(|a| self.config.layout_for(a));
+        let mtime = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
         if mtime.is_some() && mtime != self.config_mtime {
-            match std::fs::read_to_string(p).and_then(|s| Config::from_json(&s)) {
+            match std::fs::read_to_string(&p).and_then(|s| Config::from_json(&s)) {
                 Ok(mut c) => {
                     log::info!("config reloaded");
                     if self.launches_dirty {
@@ -191,6 +200,10 @@ impl Controller {
                     self.engine.options = c.engine_options();
                     self.config = c;
                     self.refresh_preferred_lang();
+                    let after = self.app.as_deref().and_then(|a| self.config.layout_for(a));
+                    if after.is_some() && after != before {
+                        self.reapply = after;
+                    }
                 }
                 Err(e) => log::warn!("config changed but is invalid, keeping old one: {e}"),
             }
@@ -223,6 +236,21 @@ impl Controller {
         }
         self.own_focus = false;
         let app_changed = app != self.app.as_deref();
+        if let Some(want) = self.reapply.take() {
+            if !app_changed && app.is_some() {
+                self.hands_off = false;
+                self.layout_hold = None;
+                self.expected = None;
+                self.layout = layout;
+                if layout != Some(want) {
+                    self.apply_want = Some(want);
+                    self.apply_since = Some(Instant::now());
+                    self.self_switch = Some(want);
+                    out.push(Command::SwitchLayout(want));
+                }
+                return out;
+            }
+        }
         if app_changed {
             if let (Some(prev), Some(l)) = (self.app.clone(), self.layout) {
                 if self.config.layout_for(&prev).is_none() {
@@ -388,4 +416,32 @@ fn is_own_app(app: &str) -> bool {
     a == "typed.exe" || a.ends_with("\\typed.exe") || a.ends_with("/typed") || a.ends_with("\\typed")
         || a.contains("layout-keeper.exe") || a.contains("layout-keeper-bin") || a.contains("app.layoutkeeper")
         || a.ends_with("/layout-keeper") || a.ends_with("\\layout-keeper")
+}
+
+#[cfg(test)]
+mod reapply_tests {
+    use super::*;
+
+    #[test]
+    fn saved_layout_change_is_applied_to_current_app() {
+        let dir = std::env::temp_dir().join(format!("typed-reapply-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut cfg = Config::default();
+        cfg.set_layout("telegram.exe", Lang::Ru);
+        cfg.save(&path).unwrap();
+        let mut c = Controller::new(cfg.clone(), Some(path.clone()));
+        let first = c.tick(Some("telegram.exe"), Some(Lang::Ru));
+        assert!(first.iter().all(|x| !matches!(x, Command::SwitchLayout(_))));
+        std::thread::sleep(Duration::from_millis(30));
+        cfg.set_layout("telegram.exe", Lang::En);
+        cfg.save(&path).unwrap();
+        c.last_reload_check = Instant::now() - Duration::from_secs(5);
+        let own = c.tick(Some("typed.exe"), Some(Lang::Ru));
+        assert!(own.iter().all(|x| !matches!(x, Command::SwitchLayout(_))));
+        let back = c.tick(Some("telegram.exe"), Some(Lang::Ru));
+        assert!(back.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
+        assert_eq!(c.config.layout_for("telegram.exe"), Some(Lang::En));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -66,12 +66,16 @@ fn chladni(x: f32, y: f32, n: f32, m: f32) -> f32 {
     (n * pi * x).cos() * (m * pi * y).cos() - (m * pi * x).cos() * (n * pi * y).cos()
 }
 
-fn build_backdrop(rect: Rect) -> Vec<Shape> {
+fn build_backdrop(rect: Rect, light: bool) -> Vec<Shape> {
     let w = rect.width().max(32.0);
     let h = rect.height().max(32.0);
     let mut out = Vec::new();
     let s = 46.0f32;
-    let lat = Stroke::new(1.0, Color32::from_rgba_unmultiplied(96, 112, 200, 26));
+    let lat = if light {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(72, 84, 170, 48))
+    } else {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(96, 112, 200, 26))
+    };
     let rh = s * 0.866;
     let rows = (h / rh) as i32 + 2;
     for r in 0..rows {
@@ -92,7 +96,13 @@ fn build_backdrop(rect: Rect) -> Vec<Shape> {
         let f = chladni(ux * 1.3, uy * 1.3 * h / w.max(1.0), 3.0, 5.0);
         if f.abs() < 0.05 {
             let a = (40.0 + rng.next() * 60.0) as u8;
-            let c = if rng.next() < 0.75 { Color32::from_rgba_unmultiplied(196, 228, 92, a) } else { Color32::from_rgba_unmultiplied(124, 224, 195, a) };
+            let c = if light {
+                if rng.next() < 0.75 { Color32::from_rgba_unmultiplied(120, 146, 30, a + 50) } else { Color32::from_rgba_unmultiplied(28, 140, 112, a + 50) }
+            } else if rng.next() < 0.75 {
+                Color32::from_rgba_unmultiplied(196, 228, 92, a)
+            } else {
+                Color32::from_rgba_unmultiplied(124, 224, 195, a)
+            };
             out.push(Shape::circle_filled(Pos2::new(ux * w, uy * h), 0.6 + rng.next() * 0.7, c));
         }
     }
@@ -113,15 +123,13 @@ pub fn hex(p: &egui::Painter, c: Pos2, r: f32, fill: Color32, stroke: Stroke) {
 }
 
 pub fn backdrop(ui: &Ui, pal: Palette, rect: Rect) {
-    if !pal.dark {
-        return;
-    }
-    let key = egui::Id::new(("v17-backdrop", rect.width() as i32, rect.height() as i32));
+    let light = !pal.dark;
+    let key = egui::Id::new(("v17-backdrop", rect.width() as i32, rect.height() as i32, light));
     let cached: Option<Arc<Vec<Shape>>> = ui.ctx().data(|d| d.get_temp(key));
     let shapes = match cached {
         Some(s) => s,
         None => {
-            let s = Arc::new(build_backdrop(Rect::from_min_size(Pos2::ZERO, rect.size())));
+            let s = Arc::new(build_backdrop(Rect::from_min_size(Pos2::ZERO, rect.size()), light));
             ui.ctx().data_mut(|d| d.insert_temp(key, s.clone()));
             s
         }

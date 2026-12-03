@@ -679,6 +679,10 @@ fn flush() {
 fn tick() {
     let hwnd = target_window();
     let (app, lang) = foreground_for(hwnd);
+    let own = app.as_deref().is_some_and(crate::controller::is_own_app);
+    if !own && app.is_some() {
+        note_external(hwnd);
+    }
     let cmds = STATE.with(|s| {
         let mut g = s.borrow_mut();
         let Some(st) = g.as_mut() else { return vec![] };
@@ -693,9 +697,21 @@ fn tick() {
     }
     for c in cmds {
         if let Command::SwitchLayout(l) = c {
-            switch_layout_for(hwnd, l);
+            let dest = if own { external_window(hwnd) } else { hwnd };
+            switch_layout_for(dest, l);
         }
     }
+}
+
+fn external_window(current: HWND) -> HWND {
+    let saved = LAST_HWND.load(Ordering::Relaxed) as HWND;
+    if !saved.is_null() && unsafe { IsWindow(saved) } != 0 {
+        let (app, _) = foreground_for(saved);
+        if app.as_deref().is_some_and(|a| !crate::controller::is_own_app(a)) {
+            return saved;
+        }
+    }
+    current
 }
 
 unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {

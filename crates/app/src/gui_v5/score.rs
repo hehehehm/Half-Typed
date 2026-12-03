@@ -494,6 +494,24 @@ pub fn fermata(p: &egui::Painter, c: Pos2, col: Color32, r: f32) {
     p.circle_filled(Pos2::new(c.x, c.y - r * 0.1), 2.0, col);
 }
 
+pub fn word_motif(p: &egui::Painter, c: Pos2, group: u8, s: f32) {
+    staff(p, Pos2::new(c.x - 36.0 * s, c.y), 72.0 * s, 3, 4.4 * s, mix(COPPER, DUST, 0.3), 0.7, false);
+    match group {
+        0 => {
+            stemmed(p, Pos2::new(c.x - 8.0 * s, c.y + 4.0 * s), false, true, CORAL, 12.0 * s, 3.6 * s);
+            stemmed(p, Pos2::new(c.x + 10.0 * s, c.y + 6.0 * s), false, true, CORAL, 12.0 * s, 3.6 * s);
+            slur(p, c.x - 14.0 * s, c.y - 10.0 * s, c.x + 16.0 * s, c.y - 10.0 * s, CORAL, -6.0 * s);
+        }
+        1 => {
+            qrest(p, c, mix(DUST, Color32::from_rgb(196, 192, 178), 0.3), 10.0 * s);
+        }
+        _ => {
+            nhead(p, c, 4.2 * s, false, AQUA);
+            el(p, c, 7.0 * s, 7.0 * s, None, Some((mix(AQUA, Color32::from_rgb(236, 230, 218), 0.25), 0.8)));
+        }
+    }
+}
+
 pub fn brace(p: &egui::Painter, x: f32, y0: f32, y1: f32, w: f32, col: Color32) {
     let n = 40;
     let mid = (y0 + y1) * 0.5;
@@ -878,7 +896,7 @@ impl crate::gui::App {
         }
 
         let fr = Rect::from_min_max(m.p(330.0, 86.0), m.p(560.0, 110.0));
-        let fresp = text_field(ui, fr, &mut self.app_draft, "новый контакт: программа или путь", ink, false);
+        let fresp = text_field(ui, fr, &mut self.app_draft, "новая партия: программа или путь", ink, false);
         let mut submit = fresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         match self.app_suggest(ui, &fresp, PING, None) {
             crate::gui::SuggestPick::Submit(_) => submit = true,
@@ -922,7 +940,7 @@ impl crate::gui::App {
             let p = ui.painter().clone();
             let mm = Map { origin: Pos2::new(m.origin.x, area.top()), sx: m.sx, sy: m.sy, s: m.s };
             if n == 0 {
-                label(ui, mm.p(list_x + 40.0, 150.0), Align2::LEFT_CENTER, "пока нет контактов", m.r(12.0), ink.note, ink);
+                label(ui, mm.p(list_x + 40.0, 150.0), Align2::LEFT_CENTER, "пока нет голосов", m.r(12.0), ink.note, ink);
             }
             for i in 0..n {
                 let y = top - 124.0 + step * i as f32;
@@ -1030,7 +1048,7 @@ impl crate::gui::App {
                 staff(&p, Pos2::new(cx, yy), sb.width() * 0.6, 3, 4.2 * m.sy, staff_col(ink.light), 0.7, true);
                 nhead(&p, Pos2::new(cx + sb.width() * 0.3, yy), 3.2 * s, false, mix(DUST, ink.note, 0.3));
                 let t = format!("{}  ·  {}", crate::icons::basename(id), lang_name(*lang));
-                label(ui, Pos2::new(cx + m.r(22.0), yy), Align2::LEFT_CENTER, &t, m.r(11.0).max(9.0), ink.pale, ink);
+                label(ui, Pos2::new(cx - m.r(10.0), yy), Align2::RIGHT_CENTER, &t, m.r(10.5).max(8.5), ink.pale, ink);
                 let resp = hit(ui, Pos2::new(cx, yy), m.r(16.0), &format!("hid{i}"));
                 if resp.clicked() {
                     if let Some(l) = lang {
@@ -1105,7 +1123,7 @@ impl crate::gui::App {
             gx += w + m.r(26.0);
         }
         let fr = Rect::from_min_max(m.p(380.0, 88.0), m.p(640.0, 112.0));
-        let fresp = text_field(ui, fr, &mut self.word_draft, "новое слово на галс", ink, false);
+        let fresp = text_field(ui, fr, &mut self.word_draft, "новое слово · дописать мотив", ink, false);
         let submit = fresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ac = Pos2::new(fr.right() + m.r(40.0), fr.center().y);
         if link_label(ui, ac, "вписать", m.r(12.5).max(10.5), false, ink, "wadd") || submit {
@@ -1146,42 +1164,19 @@ impl crate::gui::App {
             let p2 = ui.painter().clone();
             let mm = Map { origin: Pos2::new(m.origin.x, clip.top()), sx: m.sx, sy: m.sy, s: m.s };
             if list.is_empty() {
-                contact(&p2, mm.p(200.0, 60.0), m.r(14.0), Kind::Auto, false, ink.light);
-                annotation(ui, mm.p(226.0, 60.0), Side::R, "пока пусто · впишите слово выше", m.r(12.0).max(10.0), m.r(10.0), ink.note, ink);
+                word_motif(&p2, mm.p(200.0, 60.0), group, s);
+                annotation(ui, mm.p(250.0, 60.0), Side::R, "пока пусто · допишите мотив выше", m.r(12.0).max(10.0), m.r(10.0), ink.note, ink);
                 return;
             }
-            let col_x = [200.0f32, 500.0, 800.0];
-            for ci in 0..cols {
-                let count = list.len().saturating_sub(ci * per_col).min(per_col);
-                if count == 0 {
-                    continue;
-                }
-                let x = col_x[ci] - 60.0;
-                let y0 = 50.0;
-                let y1 = 50.0 + step * (count as f32 - 1.0);
-                let pts = map_pts(&mm, path_wob(x, y0 - 30.0, x, y1 + 30.0, 70 + ci as u64, 10.0, 16));
-                track(&p2, &pts, mix(PING, Color32::from_rgb(78, 122, 116), 0.35), 1.2, true, s);
-            }
-            let _ = per_col;
+            let col_x = [190.0f32, 490.0, 790.0];
             for (i, w) in list.iter().enumerate() {
-                let ci = i / per_col;
-                if ci >= cols {
-                }
-                let col = (i % cols) as f32;
-                let row = (i / cols) as f32;
-                let _ = row;
-                let cx = col_x[i % cols] - 60.0;
+                let cx = col_x[i % cols];
                 let cy = 50.0 + step * (i / cols) as f32;
                 let c = mm.p(cx, cy);
-                let r = m.r(14.0);
-                let k = match i % 3 {
-                    0 => Kind::Ru,
-                    1 => Kind::En,
-                    _ => Kind::Auto,
-                };
-                contact(&p2, c, r, k, false, ink.light);
-                let tr = annotation(ui, Pos2::new(c.x + r * 1.4, c.y), Side::R, w, m.r(13.0).max(11.0), m.r(10.0), ink.pale, ink);
-                let dc = Pos2::new(tr.right() + m.r(34.0), c.y + m.r(18.0));
+                word_motif(&p2, c, group, s);
+                let tr = annotation(ui, Pos2::new(c.x, c.y - m.r(10.0)), Side::T, w, m.r(13.0).max(11.0), 0.0, ink.pale, ink);
+                let _ = tr;
+                let dc = Pos2::new(c.x + m.r(64.0), c.y + m.r(24.0));
                 if dc.x < clip.right() - m.r(10.0) && link_label(ui, dc, "вынести", m.r(10.5).max(9.0), false, ink, ("wdrop", i)) {
                     drop = Some(w.clone());
                 }
@@ -1239,7 +1234,7 @@ impl crate::gui::App {
                 }
                 save = true;
             }
-            let state = if on { "эхо = вкл" } else { "тишина" };
+            let state = if on { "звучит" } else { "tacet" };
             annotation(ui, Pos2::new(c.x + m.r(26.0), c.y), Side::R, &format!("{lab} · {state}"), sz, m.r(10.0), ink.pale, ink);
         }
 
@@ -1457,7 +1452,7 @@ impl crate::gui::App {
             let f2 = Rect::from_min_max(m.p(280.0, 290.0), m.p(680.0, 316.0));
             text_field(ui, f2, &mut self.vault.pw2, "повтор", ink, true);
             bloom(&p, m.p(660.0, 420.0), m.r(12.0), PING, true, ink.light);
-            if link_label(ui, m.p(710.0, 420.0), "создать · принять контакт", m.r(13.0).max(11.0), false, ink, "vcreate")
+            if link_label(ui, m.p(710.0, 420.0), "создать · новая партитура", m.r(13.0).max(11.0), false, ink, "vcreate")
                 || ui.input(|i| i.key_pressed(egui::Key::Enter))
             {
                 self.submit_vault_lock_form();

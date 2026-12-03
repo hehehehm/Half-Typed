@@ -111,8 +111,10 @@ pub fn gap(ui: &mut Ui) {
 }
 
 fn card_frame(pal: Palette) -> egui::Frame {
+    let fill = if pal.dark { Color32::from_rgba_unmultiplied(14, 14, 22, 120) } else { Color32::from_rgba_unmultiplied(248, 246, 238, 110) };
+    let _ = pal.card;
     egui::Frame::none()
-        .fill(pal.card)
+        .fill(fill)
         .stroke(Stroke::new(1.0, pal.line))
         .rounding(Rounding::same(CARD_R))
         .inner_margin(Margin::same(PAD))

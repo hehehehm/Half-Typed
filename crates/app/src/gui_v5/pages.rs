@@ -540,7 +540,7 @@ impl App {
         let _ = state;
     }
 
-    fn submit_vault_lock_form(&mut self) {
+    pub(in crate::gui) fn submit_vault_lock_form(&mut self) {
         use layout_keeper_core::vault::Vault;
         if self.vault.pw1.is_empty() {
             return;

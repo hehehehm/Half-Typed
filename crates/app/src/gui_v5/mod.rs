@@ -7,6 +7,7 @@ mod theme;
 mod ui;
 mod pages;
 mod v17;
+mod score;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
@@ -174,7 +175,7 @@ impl Default for Ui5 {
 }
 
 impl Ui5 {
-    pub fn ensure_recovery_secret(&mut self) {
+    pub(in crate::gui) fn ensure_recovery_secret(&mut self) {
         if !self.recovery.generated {
             let s = recovery::generate_secret();
             self.recovery.secret = s.to_vec();

@@ -318,10 +318,11 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Переключить").size(12.0).color(pal.faint));
                         let mut pick = lang.unwrap_or(Lang::Ru);
-                        if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+                        if let Some(pick) = theme::segment_pick(ui, pal, pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
                             if let Some(app) = focus.app.clone() {
                                 self.cfg.set_layout(&app, pick);
                                 save = true;
+                                crate::controller::request_layout(&self.path, &app, pick);
                             }
                         }
                         ui.add_space(8.0);
@@ -1529,10 +1530,11 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+            if let Some(pick) = theme::segment_pick(ui, pal, pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
                 if let Some(app) = focus.app.clone() {
                     self.cfg.set_layout(&app, pick);
                     self.save();
+                    crate::controller::request_layout(&self.path, &app, pick);
                 }
             }
             if focus.app.as_deref().is_some_and(|a| self.cfg.layout_for(a).is_some()) {

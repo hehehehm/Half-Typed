@@ -1,5 +1,6 @@
 
 use crate::app_id::is_hidden_app;
+use layout_keeper_core::config::exe_name;
 use layout_keeper_core::{Config, Engine, Hotkey, HotkeyCode, Key, Lang, Replacement};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -40,13 +41,15 @@ pub struct Controller {
     launches_dirty: bool,
     last_launch_save: Instant,
     last_correction: Option<(String, String)>,
-    reapply: Option<Lang>,
+    reapply: Option<(Option<String>, Lang)>,
+    request_stamp: Option<SystemTime>,
 }
 
 impl Controller {
     pub fn new(config: Config, path: Option<PathBuf>) -> Self {
         layout_keeper_core::lexicon::warm();
         let engine = Engine::new(config.engine_options());
+        let request_stamp = request_path(path.as_deref()).and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
         let config_mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
         Controller {
             config,
@@ -68,6 +71,7 @@ impl Controller {
             last_launch_save: Instant::now(),
             last_correction: None,
             reapply: None,
+            request_stamp,
         }
     }
 
@@ -113,6 +117,10 @@ impl Controller {
 
     fn save_learned(&mut self) {
         let events = self.engine.take_learned();
+        if events.is_empty() {
+            return;
+        }
+        self.reload_now();
         let mut changed = false;
         for l in &events {
             changed |= self.config.apply_learn(l);
@@ -175,6 +183,26 @@ impl Controller {
         }
     }
 
+    fn poll_request(&mut self) {
+        let Some(p) = request_path(self.path.as_deref()) else { return };
+        let stamp = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+        if stamp.is_none() || stamp == self.request_stamp {
+            return;
+        }
+        self.request_stamp = stamp;
+        let Ok(text) = std::fs::read_to_string(&p) else { return };
+        let Some((nonce, rest)) = text.trim_end().split_once('\t') else { return };
+        let Some((code, app)) = rest.split_once('\t') else { return };
+        let Some(lang) = Lang::parse(code) else { return };
+        let fresh = nonce.parse::<u128>().ok().is_some_and(|n| {
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            now.saturating_sub(n) < 10_000
+        });
+        if fresh && !app.is_empty() {
+            self.reapply = Some((Some(app.to_string()), lang));
+        }
+    }
+
     fn maybe_reload(&mut self) {
         if self.last_reload_check.elapsed() < Duration::from_secs(1) {
             return;
@@ -202,7 +230,7 @@ impl Controller {
                     self.refresh_preferred_lang();
                     let after = self.app.as_deref().and_then(|a| self.config.layout_for(a));
                     if after.is_some() && after != before {
-                        self.reapply = after;
+                        self.reapply = after.map(|l| (self.app.clone(), l));
                     }
                 }
                 Err(e) => log::warn!("config changed but is invalid, keeping old one: {e}"),
@@ -227,30 +255,50 @@ impl Controller {
 
     pub fn tick(&mut self, app: Option<&str>, layout: Option<Lang>) -> Vec<Command> {
         self.maybe_reload();
+        self.poll_request();
         let mut out = Vec::new();
-        if app.is_some_and(|a| is_own_app(a)) {
+        let own_now = app.is_some_and(|a| is_own_app(a));
+        let app_changed = !own_now && app != self.app.as_deref();
+        let mut forced: Option<Lang> = None;
+        if let Some((target, want)) = self.reapply.clone() {
+            let effective = if own_now || app.is_none() { self.app.as_deref() } else { app };
+            let same_app = match (target.as_deref(), effective) {
+                (Some(t), Some(a)) => exe_name(t) == exe_name(a),
+                _ => false,
+            };
+            if same_app {
+                self.reapply = None;
+                self.hands_off = false;
+                self.layout_hold = None;
+                self.expected = None;
+                if own_now {
+                    self.self_switch = Some(want);
+                    self.apply_since = Some(Instant::now());
+                    out.push(Command::SwitchLayout(want));
+                    self.own_focus = true;
+                    return out;
+                }
+                if app_changed {
+                    forced = Some(want);
+                } else {
+                    self.layout = layout;
+                    if layout != Some(want) {
+                        self.apply_want = Some(want);
+                        self.apply_since = Some(Instant::now());
+                        self.self_switch = Some(want);
+                        out.push(Command::SwitchLayout(want));
+                    }
+                    return out;
+                }
+            }
+        }
+        if own_now {
             self.own_focus = true;
             self.refresh_preferred_lang();
             self.flush_launches();
             return out;
         }
         self.own_focus = false;
-        let app_changed = app != self.app.as_deref();
-        if let Some(want) = self.reapply.take() {
-            if !app_changed && app.is_some() {
-                self.hands_off = false;
-                self.layout_hold = None;
-                self.expected = None;
-                self.layout = layout;
-                if layout != Some(want) {
-                    self.apply_want = Some(want);
-                    self.apply_since = Some(Instant::now());
-                    self.self_switch = Some(want);
-                    out.push(Command::SwitchLayout(want));
-                }
-                return out;
-            }
-        }
         if app_changed {
             if let (Some(prev), Some(l)) = (self.app.clone(), self.layout) {
                 if self.config.layout_for(&prev).is_none() {
@@ -269,7 +317,7 @@ impl Controller {
             self.refresh_preferred_lang();
             self.layout = layout;
             if let Some(a) = app {
-                if let Some(want) = self.config.layout_for(a) {
+                if let Some(want) = forced.or_else(|| self.config.layout_for(a)) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
                     if layout != Some(want) {
@@ -338,6 +386,7 @@ impl Controller {
             return vec![Command::SummonGui];
         }
         if matches!(input, Input::Pause) {
+            self.reload_now();
             self.config.paused = !self.config.paused;
             self.save();
             return vec![];
@@ -411,7 +460,21 @@ impl Controller {
     }
 }
 
-fn is_own_app(app: &str) -> bool {
+fn request_path(config: Option<&std::path::Path>) -> Option<PathBuf> {
+    Some(config?.with_file_name("layout-request"))
+}
+
+pub fn request_layout(config: &std::path::Path, app: &str, lang: Lang) {
+    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let body = format!("{nonce}\t{}\t{app}\n", lang.code());
+    let p = config.with_file_name("layout-request");
+    let tmp = config.with_file_name("layout-request.tmp");
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+pub(crate) fn is_own_app(app: &str) -> bool {
     let a = app.to_ascii_lowercase();
     a == "typed.exe" || a.ends_with("\\typed.exe") || a.ends_with("/typed") || a.ends_with("\\typed")
         || a.contains("layout-keeper.exe") || a.contains("layout-keeper-bin") || a.contains("app.layoutkeeper")
@@ -438,10 +501,52 @@ mod reapply_tests {
         cfg.save(&path).unwrap();
         c.last_reload_check = Instant::now() - Duration::from_secs(5);
         let own = c.tick(Some("typed.exe"), Some(Lang::Ru));
-        assert!(own.iter().all(|x| !matches!(x, Command::SwitchLayout(_))));
-        let back = c.tick(Some("telegram.exe"), Some(Lang::Ru));
-        assert!(back.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
+        assert!(own.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
         assert_eq!(c.config.layout_for("telegram.exe"), Some(Lang::En));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layout_request_while_typed_is_foreground_switches_tracked_app() {
+        let dir = std::env::temp_dir().join(format!("typed-request-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut cfg = Config::default();
+        cfg.set_layout("grok bot.exe", Lang::Ru);
+        cfg.save(&path).unwrap();
+        let mut c = Controller::new(cfg.clone(), Some(path.clone()));
+        c.tick(Some("grok bot.exe"), Some(Lang::Ru));
+        c.tick(Some("typed.exe"), Some(Lang::Ru));
+        std::thread::sleep(Duration::from_millis(30));
+        cfg.set_layout("grok bot.exe", Lang::En);
+        cfg.save(&path).unwrap();
+        request_layout(&path, "grok bot.exe", Lang::En);
+        let own = c.tick(Some("typed.exe"), Some(Lang::Ru));
+        assert!(own.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
+        let again = c.tick(Some("typed.exe"), Some(Lang::Ru));
+        assert!(again.iter().all(|x| !matches!(x, Command::SwitchLayout(_))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layout_request_for_other_saved_app_applies_when_it_becomes_active() {
+        let dir = std::env::temp_dir().join(format!("typed-request-other-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut cfg = Config::default();
+        cfg.set_layout("grok bot.exe", Lang::Ru);
+        cfg.set_layout("telegram.exe", Lang::Ru);
+        cfg.save(&path).unwrap();
+        let mut c = Controller::new(cfg.clone(), Some(path.clone()));
+        c.tick(Some("grok bot.exe"), Some(Lang::Ru));
+        std::thread::sleep(Duration::from_millis(30));
+        cfg.set_layout("telegram.exe", Lang::En);
+        cfg.save(&path).unwrap();
+        request_layout(&path, "telegram.exe", Lang::En);
+        let own = c.tick(Some("typed.exe"), Some(Lang::Ru));
+        assert!(own.iter().all(|x| !matches!(x, Command::SwitchLayout(_))));
+        let tg = c.tick(Some("telegram.exe"), Some(Lang::Ru));
+        assert!(tg.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

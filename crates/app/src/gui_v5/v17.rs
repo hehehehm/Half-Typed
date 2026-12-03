@@ -61,7 +61,7 @@ fn height_field(cols: usize, rows: usize, seed: u64) -> Vec<f32> {
     z
 }
 
-fn build_backdrop(rect: Rect) -> Vec<Shape> {
+fn build_backdrop(rect: Rect, light: bool) -> Vec<Shape> {
     let w = rect.width().max(32.0);
     let h = rect.height().max(32.0);
     let cols = ((w / 6.0) as usize).clamp(8, 400);
@@ -74,7 +74,12 @@ fn build_backdrop(rect: Rect) -> Vec<Shape> {
     for li in 0..levels {
         let lv = 0.1 + 0.82 * li as f32 / (levels - 1) as f32;
         let a = (34.0 * (0.6 + 0.8 * li as f32 / levels as f32)).min(60.0) as u8;
-        let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 100, 108, a));
+        let stroke = if light {
+            let a = (a as f32 * 1.15).min(72.0) as u8;
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 104, 116, a))
+        } else {
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 100, 108, a))
+        };
         for y in 0..rows - 1 {
             for x in 0..cols - 1 {
                 let v00 = z[y * cols + x];
@@ -114,6 +119,13 @@ fn build_backdrop(rect: Rect) -> Vec<Shape> {
     }
     let mut rng = Lcg(23);
     let n = ((w * h) / 4200.0) as usize;
+    let cols_dot_light = [
+        Color32::from_rgb(196, 146, 20),
+        Color32::from_rgb(196, 146, 20),
+        Color32::from_rgb(52, 104, 184),
+        Color32::from_rgb(184, 44, 104),
+        Color32::from_rgb(120, 126, 140),
+    ];
     let cols_dot = [
         Color32::from_rgb(236, 196, 72),
         Color32::from_rgb(236, 196, 72),
@@ -123,9 +135,10 @@ fn build_backdrop(rect: Rect) -> Vec<Shape> {
     ];
     for _ in 0..n {
         let p = Pos2::new(rect.left() + rng.next() * w, rect.top() + rng.next() * h);
-        let c = cols_dot[(rng.next() * 5.0) as usize % 5];
+        let c = if light { cols_dot_light[(rng.next() * 5.0) as usize % 5] } else { cols_dot[(rng.next() * 5.0) as usize % 5] };
         let r = 0.7 + rng.next() * 0.8;
         let a = (70.0 + rng.next() * 100.0) as u8;
+        let a = if light { (a as f32 * 0.8) as u8 } else { a };
         out.push(Shape::circle_filled(p, r, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)));
         if rng.next() < 0.13 {
             out.push(Shape::circle_stroke(p, r * 4.2, Stroke::new(1.0, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 40))));
@@ -135,15 +148,13 @@ fn build_backdrop(rect: Rect) -> Vec<Shape> {
 }
 
 pub fn backdrop(ui: &Ui, pal: Palette, rect: Rect) {
-    if !pal.dark {
-        return;
-    }
-    let key = egui::Id::new(("v17-backdrop", rect.width() as i32, rect.height() as i32));
+    let light = !pal.dark;
+    let key = egui::Id::new(("v17-backdrop", rect.width() as i32, rect.height() as i32, light));
     let cached: Option<Arc<Vec<Shape>>> = ui.ctx().data(|d| d.get_temp(key));
     let shapes = match cached {
         Some(s) => s,
         None => {
-            let s = Arc::new(build_backdrop(Rect::from_min_size(Pos2::ZERO, rect.size())));
+            let s = Arc::new(build_backdrop(Rect::from_min_size(Pos2::ZERO, rect.size()), light));
             ui.ctx().data_mut(|d| d.insert_temp(key, s.clone()));
             s
         }

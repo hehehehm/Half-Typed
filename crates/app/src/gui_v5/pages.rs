@@ -130,6 +130,7 @@ impl App {
                 if let Some((id, lang)) = set {
                     self.cfg.set_layout(&id, lang);
                     changed = true;
+                    crate::controller::request_layout(&self.path, &id, lang);
                 }
             }
             AppsPane::Exceptions => {
@@ -1163,7 +1164,7 @@ fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut 
             }
         });
         let mut pick = lang;
-        if theme::segment(ui, pal, &mut pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+        if let Some(pick) = theme::segment_pick(ui, pal, pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
             *set = Some((id.to_owned(), pick));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

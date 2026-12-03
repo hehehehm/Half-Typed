@@ -112,28 +112,59 @@ fn glow(c: Pos2, r: f32, col: Color32, out: &mut Vec<Shape>) {
     out.push(Shape::circle_filled(c, r * 0.28, col));
 }
 
+fn staff(cx: f32, cy: f32, w: f32, gap: f32, col: Color32, out: &mut Vec<Shape>) {
+    for k in 0..5 {
+        let y = cy + (k as f32 - 2.0) * gap;
+        out.push(Shape::line_segment([Pos2::new(cx - w / 2.0, y), Pos2::new(cx + w / 2.0, y)], Stroke::new(1.0, col)));
+    }
+    for x in [cx - w / 2.0, cx + w / 2.0] {
+        out.push(Shape::line_segment([Pos2::new(x, cy - 2.0 * gap), Pos2::new(x, cy + 2.0 * gap)], Stroke::new(1.2, col)));
+    }
+}
+
+fn note(p: Pos2, col: Color32, stem_up: bool, out: &mut Vec<Shape>) {
+    out.push(Shape::circle_filled(p, 3.6, col));
+    let dy = if stem_up { -26.0 } else { 26.0 };
+    let sx = if stem_up { p.x + 3.4 } else { p.x - 3.4 };
+    out.push(Shape::line_segment([Pos2::new(sx, p.y), Pos2::new(sx, p.y + dy)], Stroke::new(1.0, col)));
+}
+
 pub fn scene(rect: Rect, light: bool) -> Vec<Shape> {
     let mut out = Vec::new();
     let w = rect.width();
     let h = rect.height();
-    let base = if light { Color32::from_rgb(226, 232, 222) } else { Color32::from_rgb(9, 14, 22) };
+    let base = if light { Color32::from_rgb(236, 232, 220) } else { Color32::from_rgb(11, 12, 10) };
     out.push(Shape::rect_filled(rect, 0.0, base));
-    let ink = if light { Color32::from_rgb(52, 104, 92) } else { Color32::from_rgb(120, 196, 160) };
-    contours(rect, light, ink, 16, &mut out);
-    let echo = if light { Color32::from_rgb(196, 150, 20) } else { Color32::from_rgb(236, 206, 96) };
-    let c = Pos2::new(w * 0.36, h * 0.34);
-    for k in 1..5 {
-        let a = if light { 90 } else { 60 };
-        out.push(Shape::circle_stroke(c, 40.0 * k as f32, Stroke::new(1.0, Color32::from_rgba_unmultiplied(echo.r(), echo.g(), echo.b(), a / k as u8))));
+    let gold = if light { Color32::from_rgb(150, 112, 24) } else { Color32::from_rgb(206, 170, 84) };
+    let rose = if light { Color32::from_rgb(176, 70, 110) } else { Color32::from_rgb(214, 112, 150) };
+    let faint = if light { 120 } else { 46 };
+    let mut rng = Lcg(5);
+    let rows = (h / 96.0) as i32 + 1;
+    for r in 0..rows {
+        let cy = 40.0 + r as f32 * 96.0;
+        let a = if r == 3 { 200 } else { faint };
+        let col = Color32::from_rgba_unmultiplied(gold.r(), gold.g(), gold.b(), a);
+        staff(w * 0.5, cy, w * 0.92, 7.0, col, &mut out);
+        let n = 9 + (rng.next() * 5.0) as usize;
+        for k in 0..n {
+            let x = w * 0.06 + (k as f32 + rng.next() * 0.6) * (w * 0.88 / n as f32);
+            let step = (rng.next() * 9.0) as i32 - 4;
+            let y = cy + step as f32 * 3.5;
+            let c = if rng.next() < 0.18 { rose } else { gold };
+            let alpha = if r == 3 { 230 } else { faint + 30 };
+            note(Pos2::new(x, y), Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha), k % 2 == 0, &mut out);
+        }
     }
-    glow(Pos2::new(w * 0.27, h * 0.52), 9.0, Color32::from_rgb(226, 64, 84), &mut out);
-    glow(Pos2::new(w * 0.78, h * 0.66), 11.0, if light { Color32::from_rgb(200, 150, 20) } else { Color32::from_rgb(246, 214, 110) }, &mut out);
-    glow(Pos2::new(w * 0.9, h * 0.64), 9.0, if light { Color32::from_rgb(210, 176, 60) } else { Color32::from_rgb(250, 236, 170) }, &mut out);
-    let mut rng = Lcg(9);
-    for _ in 0..((w * h) / 3000.0) as usize {
-        let p = Pos2::new(rng.next() * w, rng.next() * h);
-        let a = (60.0 + rng.next() * 120.0) as u8;
-        out.push(Shape::circle_filled(p, 0.6 + rng.next() * 0.8, Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), a)));
+    let bar = Color32::from_rgba_unmultiplied(rose.r(), rose.g(), rose.b(), if light { 150 } else { 120 });
+    let cy = 40.0 + 3.0 * 96.0;
+    let mut x = w * 0.08;
+    while x < w * 0.9 {
+        let len = 30.0 + rng.next() * 70.0;
+        let y = cy - 30.0 - rng.next() * 10.0;
+        out.push(Shape::line_segment([Pos2::new(x, y), Pos2::new(x + len, y)], Stroke::new(1.6, bar)));
+        out.push(Shape::line_segment([Pos2::new(x, y), Pos2::new(x, y + 6.0)], Stroke::new(1.2, bar)));
+        out.push(Shape::line_segment([Pos2::new(x + len, y), Pos2::new(x + len, y + 6.0)], Stroke::new(1.2, bar)));
+        x += len + 14.0 + rng.next() * 30.0;
     }
     out
 }

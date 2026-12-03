@@ -144,23 +144,7 @@ pub fn track(p: &egui::Painter, pts: &[Pos2], col: Color32, wd: f32, ticks: bool
         let x = (a.x + b.x) / 2.0;
         p.line_segment([Pos2::new(x, a.y), Pos2::new(x, b.y)], Stroke::new(wd * s, alpha(SILVER, 120)));
     } else {
-        let y = (a.y + b.y) / 2.0;
-        staff(p, Pos2::new(a.x.min(b.x), y), (b.x - a.x).abs(), 5, 3.0 * s, staff_col(false), wd * 0.6, false);
-    }
-    return;
-    #[allow(unreachable_code)]
-    if pts.len() < 3 {
-        return;
-    }
-    let step = (pts.len() / 14).max(1);
-    let mut i = 1;
-    while i < pts.len() - 1 {
-        let a = pts[i - 1];
-        let b = pts[i + 1];
-        let ang = (b.y - a.y).atan2(b.x - a.x);
-        let n = Vec2::new(-ang.sin(), ang.cos()) * 5.0 * s;
-        p.line_segment([pts[i] - n, pts[i] + n], Stroke::new(0.8 * s, mix(col, ECHO, 0.35)));
-        i += step;
+        p.line_segment([a, b], Stroke::new(wd * s, col));
     }
 }
 
@@ -259,13 +243,6 @@ pub fn bloom(p: &egui::Painter, c: Pos2, r: f32, col: Color32, ring: bool, light
     }
 }
 
-pub fn shadow(p: &egui::Painter, c: Pos2, rx: f32, ry: f32, light: bool) {
-    let fill = if light { Color32::from_rgba_unmultiplied(40, 40, 52, 150) } else { Color32::from_rgb(16, 15, 22) };
-    el(p, c, rx, ry, Some(fill), Some((Color32::from_rgba_unmultiplied(110, 116, 128, 170), 1.0)));
-    for k in [0.72f32, 0.48] {
-        el(p, c, rx * k, ry * k, None, Some((Color32::from_rgba_unmultiplied(110, 116, 128, 110), 0.6)));
-    }
-}
 
 pub fn text(p: &egui::Painter, pos: Pos2, anchor: Align2, s: &str, font: FontId, col: Color32, ink: Ink) -> Rect {
     let g = p.layout_no_wrap(s.to_owned(), font, col);
@@ -356,8 +333,21 @@ pub fn head(ui: &egui::Ui, m: &Map, x: f32, y: f32, sub: Option<&str>, ink: Ink)
     let p = ui.painter();
     let at = m.p(x, y);
     let dot = Pos2::new(at.x - m.r(15.0), at.y - m.r(1.0));
-    p.circle_filled(dot, m.r(7.0), PING);
-    p.circle_stroke(dot, m.r(11.0), Stroke::new(0.9, mix(PING, ECHO, 0.3)));
+    let seal = if ink.light { Color32::from_rgb(90, 100, 130) } else { SILVER };
+    let rr = m.r(13.0);
+    p.circle_filled(dot, rr * 0.25, seal);
+    for k in 0..4 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2;
+        let d = Vec2::new(a.cos(), a.sin());
+        p.line_segment([dot + d * rr * 0.4, dot + d * rr], Stroke::new(1.3, seal));
+    }
+    let pts: Vec<Pos2> = (0..=30)
+        .map(|i| {
+            let a = (-20.0 + 220.0 * i as f32 / 30.0).to_radians();
+            Pos2::new(dot.x + rr * 1.25 * a.cos(), dot.y + rr * 1.25 * a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, Stroke::new(1.3, seal)));
     text(p, Pos2::new(at.x, at.y - m.r(6.0)), Align2::LEFT_CENTER, "Typed", serif(m.r(40.0)), ink.pale, ink);
     if let Some(s) = sub {
         label(ui, Pos2::new(at.x, at.y + m.r(22.0)), Align2::LEFT_CENTER, s, m.r(11.5).max(9.0), mix(ink.note, PING, 0.15), ink);
@@ -406,12 +396,6 @@ pub fn nav(ui: &mut egui::Ui, m: &Map, current: Tab, ink: Ink) -> Option<Tab> {
 }
 
 
-pub const BRASS: Color32 = Color32::from_rgb(204, 162, 88);
-pub const CORAL: Color32 = Color32::from_rgb(188, 70, 82);
-pub const AQUA: Color32 = Color32::from_rgb(58, 140, 148);
-pub const COPPER: Color32 = Color32::from_rgb(176, 114, 64);
-pub const ROSE: Color32 = Color32::from_rgb(196, 120, 130);
-pub const DUST: Color32 = Color32::from_rgb(86, 82, 70);
 pub const MAGENTA: Color32 = Color32::from_rgb(255, 62, 148);
 pub const SILVER: Color32 = Color32::from_rgb(196, 206, 220);
 
@@ -471,97 +455,15 @@ pub fn root_stream(p: &egui::Painter, m: &Map, pts: &[(f32, f32)], live: bool, m
     p.add(egui::Shape::line(out, Stroke::new(if live { 2.2 } else { 1.2 }, col)));
 }
 
-pub fn staff_col(light: bool) -> Color32 {
-    if light { Color32::from_rgb(150, 104, 52) } else { mix(COPPER, BRASS, 0.28) }
-}
 
-pub fn staff(p: &egui::Painter, a: Pos2, w: f32, n: usize, gap: f32, col: Color32, wd: f32, bars: bool) -> f32 {
-    let half = (n as f32 - 1.0) / 2.0 * gap;
-    for i in 0..n {
-        let yy = a.y - half + i as f32 * gap;
-        p.line_segment([Pos2::new(a.x, yy), Pos2::new(a.x + w, yy)], Stroke::new(wd, col));
-    }
-    if bars {
-        p.line_segment([Pos2::new(a.x, a.y - half), Pos2::new(a.x, a.y + half)], Stroke::new(wd * 1.3, col));
-        p.line_segment([Pos2::new(a.x + w, a.y - half), Pos2::new(a.x + w, a.y + half)], Stroke::new(wd * 1.3, col));
-    }
-    half
-}
 
-pub fn nhead(p: &egui::Painter, c: Pos2, r: f32, filled: bool, col: Color32) {
-    if filled {
-        el(p, c, r * 1.2, r * 0.78, Some(col), None);
-    } else {
-        el(p, c, r * 1.2, r * 0.78, None, Some((col, 1.05)));
-    }
-}
 
-pub fn stemmed(p: &egui::Painter, c: Pos2, up: bool, filled: bool, col: Color32, h: f32, r: f32) -> Pos2 {
-    nhead(p, c, r, filled, col);
-    if up {
-        let tip = Pos2::new(c.x + r * 1.05, c.y - h);
-        p.line_segment([Pos2::new(c.x + r * 1.05, c.y), tip], Stroke::new(1.05, col));
-        tip
-    } else {
-        let tip = Pos2::new(c.x - r * 1.05, c.y + h);
-        p.line_segment([Pos2::new(c.x - r * 1.05, c.y), tip], Stroke::new(1.05, col));
-        tip
-    }
-}
 
-pub fn beam(p: &egui::Painter, tips: &[Pos2], col: Color32, wd: f32) {
-    if tips.len() < 2 {
-        return;
-    }
-    p.line_segment([tips[0], tips[tips.len() - 1]], Stroke::new(wd, col));
-}
 
-pub fn bracket(p: &egui::Painter, x0: f32, x1: f32, y: f32, h: f32, col: Color32) {
-    let pts = [Pos2::new(x0, y + h), Pos2::new(x0, y), Pos2::new(x1, y), Pos2::new(x1, y + h)];
-    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.1, col)));
-}
 
-pub fn slur(p: &egui::Painter, x0: f32, y0: f32, x1: f32, y1: f32, col: Color32, arch: f32) {
-    let pts: Vec<Pos2> = (0..=12)
-        .map(|i| {
-            let t = i as f32 / 12.0;
-            Pos2::new(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + arch * (t * std::f32::consts::PI).sin())
-        })
-        .collect();
-    p.add(egui::Shape::line(pts, Stroke::new(1.15, col)));
-}
 
-pub fn mordent(p: &egui::Painter, c: Pos2, col: Color32, w: f32) {
-    let pts = [
-        Pos2::new(c.x - w, c.y),
-        Pos2::new(c.x - w * 0.5, c.y - 4.0),
-        Pos2::new(c.x, c.y + 3.0),
-        Pos2::new(c.x + w * 0.5, c.y - 4.0),
-        Pos2::new(c.x + w, c.y),
-    ];
-    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.2, col)));
-}
 
-pub fn qrest(p: &egui::Painter, c: Pos2, col: Color32, s: f32) {
-    let pts = [
-        Pos2::new(c.x - 2.0 * s / 11.0, c.y - s * 0.45),
-        Pos2::new(c.x + 3.0 * s / 11.0, c.y - s * 0.15),
-        Pos2::new(c.x - 3.0 * s / 11.0, c.y + s * 0.1),
-        Pos2::new(c.x + 2.0 * s / 11.0, c.y + s * 0.45),
-    ];
-    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.5, col)));
-}
 
-pub fn fermata(p: &egui::Painter, c: Pos2, col: Color32, r: f32) {
-    let pts: Vec<Pos2> = (0..=16)
-        .map(|i| {
-            let a = std::f32::consts::PI * (200.0 + 140.0 * i as f32 / 16.0) / 180.0;
-            Pos2::new(c.x + r * a.cos(), c.y + r * 0.6 * a.sin())
-        })
-        .collect();
-    p.add(egui::Shape::line(pts, Stroke::new(1.2, col)));
-    p.circle_filled(Pos2::new(c.x, c.y - r * 0.1), 2.0, col);
-}
 
 pub fn word_motif(p: &egui::Painter, c: Pos2, group: u8, s: f32) {
     let mag = MAGENTA;
@@ -581,90 +483,10 @@ pub fn word_motif(p: &egui::Painter, c: Pos2, group: u8, s: f32) {
     }
 }
 
-pub fn brace(p: &egui::Painter, x: f32, y0: f32, y1: f32, w: f32, col: Color32) {
-    let n = 40;
-    let mid = (y0 + y1) * 0.5;
-    let mut pts = Vec::new();
-    for i in 0..=n {
-        let t = i as f32 / n as f32;
-        let y = y0 + (y1 - y0) * t;
-        let d = (t - 0.5).abs() * 2.0;
-        let bulge = (1.0 - d).powf(0.45) * 0.45 - d.powf(2.2) * 0.55;
-        pts.push(Pos2::new(x - bulge * w, y));
-    }
-    p.add(egui::Shape::line(pts, Stroke::new(2.0, col)));
-    p.circle_filled(Pos2::new(x - w * 0.1, mid), 3.0, col);
-}
-
-pub fn coda(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
-    p.circle_stroke(c, r, Stroke::new(1.15, col));
-    let d = r * 0.85;
-    p.line_segment([Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)], Stroke::new(1.15, col));
-    p.line_segment([Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)], Stroke::new(1.15, col));
-    p.line_segment([Pos2::new(c.x, c.y - r * 1.5), Pos2::new(c.x, c.y + r * 1.5)], Stroke::new(1.0, col));
-    p.line_segment([Pos2::new(c.x - r * 1.5, c.y), Pos2::new(c.x + r * 1.5, c.y)], Stroke::new(1.0, col));
-}
-
-pub fn ostinato(p: &egui::Painter, m: &Map, x: f32, y: f32, w: f32, gap: f32, seed: u64, light: bool) {
-    let mut rng = Rng::new(seed);
-    let n = 22;
-    let mut ups: Vec<Pos2> = Vec::new();
-    let mut dns: Vec<Pos2> = Vec::new();
-    let dim = if light { 0.25 } else { 0.0 };
-    for i in 0..n {
-        let xx = x + 14.0 + i as f32 * (w - 28.0) / (n as f32 - 1.0) + rng.range(-1.2, 1.2);
-        let k = (rng.next() * 5.0).floor() as i32 - 2;
-        let yy = y + k as f32 * gap * 0.5;
-        let up = k <= 0;
-        let col = mix(mix(CORAL, AQUA, 0.25 + 0.15 * (k + 2) as f32 / 4.0), Color32::from_rgb(90, 60, 50), dim);
-        let c = m.p(xx, yy);
-        let tip = stemmed(p, c, up, true, col, 18.0 * m.s, 4.2 * m.s);
-        if up { ups.push(tip) } else { dns.push(tip) }
-        if i > 0 && i % 4 == 0 {
-            if ups.len() >= 2 {
-                beam(p, &ups[ups.len().saturating_sub(4)..], mix(CORAL, AQUA, 0.3), 2.4 * m.s);
-            }
-            if dns.len() >= 2 {
-                beam(p, &dns[dns.len().saturating_sub(4)..], mix(CORAL, AQUA, 0.3), 2.4 * m.s);
-            }
-            ups.clear();
-            dns.clear();
-        }
-    }
-}
 
 
-pub fn layout_voice(p: &egui::Painter, m: &Map, x: f32, y: f32, gap: f32, layout: &str, active: bool) {
-    let s = m.s;
-    let mut rng = Rng::new(122);
-    let pick = |rng: &mut Rng, opts: &[f32]| opts[(rng.next() * opts.len() as f32) as usize % opts.len()];
-    let col = match layout {
-        "RU" => if active { CORAL } else { Color32::from_rgb(110, 48, 56) },
-        "EN" => if active { AQUA } else { Color32::from_rgb(36, 84, 90) },
-        _ => mix(CORAL, AQUA, 0.45),
-    };
-    let mut tips = Vec::new();
-    for i in 0..6 {
-        let xx = x + i as f32 * 16.0;
-        if layout == "RU" {
-            let yy = y + gap * pick(&mut rng, &[0.5, 1.0, 1.5]);
-            tips.push(stemmed(p, m.p(xx, yy), false, active, col, 16.0 * s, 3.8 * s));
-        } else if layout == "EN" {
-            let yy = y - gap * pick(&mut rng, &[0.5, 1.0, 1.5]);
-            tips.push(stemmed(p, m.p(xx, yy), true, active, col, 16.0 * s, 3.8 * s));
-        } else {
-            let yy1 = y + gap * pick(&mut rng, &[0.5, 1.0]);
-            let yy2 = y - gap * pick(&mut rng, &[0.5, 1.0]);
-            stemmed(p, m.p(xx, yy1), false, active, if active { CORAL } else { Color32::from_rgb(110, 48, 56) }, 14.0 * s, 3.4 * s);
-            tips.push(stemmed(p, m.p(xx, yy2), true, active, if active { AQUA } else { Color32::from_rgb(36, 84, 90) }, 14.0 * s, 3.4 * s));
-        }
-    }
-    if layout == "RU" && tips.len() >= 3 {
-        beam(p, &tips[tips.len() - 3..], col, 2.6 * s);
-    } else if layout == "EN" && tips.len() >= 3 {
-        beam(p, &tips[..3], col, 2.6 * s);
-    }
-}
+
+
 
 fn map_pts(m: &Map, pts: Vec<Pos2>) -> Vec<Pos2> {
     pts.into_iter().map(|q| m.p(q.x, q.y)).collect()
@@ -1417,55 +1239,7 @@ fn polygon(p: &egui::Painter, pts: &[Pos2], fill: Color32, stroke: Stroke) {
     p.add(egui::Shape::Path(egui::epaint::PathShape { points: pts.to_vec(), closed: true, fill, stroke: stroke.into() }));
 }
 
-fn trench(p: &egui::Painter, m: &Map, x: f32, y: f32, w: f32, h: f32, ink: Ink) {
-    let mut rng = Rng::new((x + 9.0) as u64);
-    let mut pts = Vec::new();
-    for i in 0..18 {
-        let t = i as f32 / 17.0;
-        let px = x - w / 2.0 + t * w + rng.range(-6.0, 6.0);
-        let mut py = y - h / 2.0 + (0.08 + 0.2 * (t * 3.1).sin()) * h;
-        if i == 0 || i == 17 {
-            py = y - h / 2.0 + 8.0;
-        }
-        pts.push(Pos2::new(px, py));
-    }
-    for i in 0..18 {
-        let t = 1.0 - i as f32 / 17.0;
-        let px = x - w / 2.0 + t * w + rng.range(-6.0, 6.0);
-        let mut py = y + h / 2.0 - (0.08 + 0.18 * (t * 2.4).sin()) * h;
-        if i == 0 || i == 17 {
-            py = y + h / 2.0 - 6.0;
-        }
-        pts.push(Pos2::new(px, py));
-    }
-    let outer: Vec<Pos2> = pts.iter().map(|q| m.p(q.x, q.y)).collect();
-    let inner: Vec<Pos2> = pts.iter().map(|q| m.p((q.x - x) * 0.78 + x, (q.y - y) * 0.72 + y)).collect();
-    let (fill_o, fill_i) = if ink.light {
-        (Color32::from_rgba_unmultiplied(120, 128, 150, 150), Color32::from_rgba_unmultiplied(70, 78, 104, 170))
-    } else {
-        (Color32::from_rgb(26, 22, 44), Color32::from_rgb(13, 12, 22))
-    };
-    polygon(p, &outer, fill_o, Stroke::new(1.0, Color32::from_rgba_unmultiplied(80, 96, 140, 170)));
-    polygon(p, &inner, fill_i, Stroke::new(0.8, Color32::from_rgba_unmultiplied(70, 80, 120, 120)));
-    for k in 0..5 {
-        let yy = y - h * 0.18 + k as f32 * 10.0;
-        p.line_segment([m.p(x - w * 0.28, yy), m.p(x + w * 0.22, yy + (k as f32).sin() * 2.0)], Stroke::new(0.6, Color32::from_rgba_unmultiplied(90, 110, 160, 150)));
-    }
-}
 
-fn transponder(p: &egui::Painter, c: Pos2, s: f32, seed: u64) {
-    let mut rng = Rng::new(seed);
-    for k in 1..4 {
-        let rr = (10 + k * 9) as f32 * s;
-        el(p, c, rr, rr * 0.7, None, Some((alpha(mix(PING, Color32::from_rgb(176, 190, 152), 0.2 + k as f32 * 0.1), 200), 0.8)));
-    }
-    el(p, c, 5.0 * s, 4.0 * s, Some(PING), None);
-    for i in 0..5 {
-        let a = rng.range(-0.9, 0.9) + i as f32;
-        let l = rng.range(8.0, 16.0) * s;
-        p.line_segment([c, Pos2::new(c.x + l * a.cos(), c.y + l * a.sin() * 0.7)], Stroke::new(0.6, mix(PING, ECHO, 0.4)));
-    }
-}
 
 #[derive(Clone)]
 enum VEntry {

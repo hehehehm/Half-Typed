@@ -876,9 +876,57 @@ impl App {
             return;
         }
         if !self.vault.is_unlocked() {
-            ui.label(egui::RichText::new("Сейф заперт").size(16.0).strong().color(pal.ink));
-            ui.add_space(12.0);
+            super::v17::emblem(ui, pal, false);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("Сейф заперт").size(20.0).strong().color(pal.ink));
+                ui.add_space(4.0);
+                let use_pin = self.vault.pin_ready() && !self.v5.master_unlock;
+                ui.label(egui::RichText::new(if use_pin { "Введите PIN" } else { "Введите мастер-пароль" }).size(13.0).color(pal.mutd));
+            });
+            ui.add_space(10.0);
             let use_pin = self.vault.pin_ready() && !self.v5.master_unlock;
+            if use_pin {
+                let n = self.vault.pin_draft.chars().count();
+                super::v17::pin_cells(ui, pal, n, n.clamp(4, 8));
+                ui.add_space(8.0);
+                let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "←", "0", "OK"];
+                let kw = ((ui.available_width() - 16.0) / 3.0).floor();
+                let mut submit_pad = false;
+                for row in keys.chunks(3) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for k in row {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(kw, 44.0), egui::Sense::click());
+                            let ok = *k == "OK";
+                            let fill = if ok { if resp.hovered() { pal.acc_hover } else { pal.acc } } else if resp.hovered() { pal.line } else { pal.inset };
+                            ui.painter().rect(r, 10.0, fill, if ok { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
+                            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *k, egui::FontId::proportional(18.0), if ok { pal.on_acc } else { pal.ink });
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                match *k {
+                                    "←" => {
+                                        self.vault.pin_draft.pop();
+                                    }
+                                    "OK" => submit_pad = true,
+                                    d => {
+                                        if self.vault.pin_draft.chars().count() < 8 {
+                                            self.vault.pin_draft.push_str(d);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                if submit_pad {
+                    let pin = self.vault.pin_draft.clone();
+                    let _ = self.vault.unlock_pin(&pin);
+                    self.vault.pin_draft.clear();
+                }
+            }
             let field = if use_pin {
                 theme::field_ex(ui, pal, &mut self.vault.pin_draft, "PIN", true, 36.0, 10.0)
             } else {
@@ -922,6 +970,16 @@ impl App {
             }
             return;
         }
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), egui::Sense::hover());
+            super::v17::hex(ui.painter(), r.center(), 9.0, egui::Color32::TRANSPARENT, egui::Stroke::new(1.2, pal.acc));
+            super::v17::hex(ui.painter(), r.center(), 4.5, pal.acc, egui::Stroke::NONE);
+            ui.label(egui::RichText::new("Мини-сейф").size(14.5).strong().color(pal.ink));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(super::summon_label()).size(12.0).monospace().color(pal.faint));
+            });
+        });
+        ui.add_space(10.0);
         let mut typed = String::new();
         if !self.v5.search_open {
             ui.input_mut(|i| {

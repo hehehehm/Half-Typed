@@ -20,13 +20,13 @@ impl App {
             st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
             let pal = Palette::new(self.cfg.light_theme);
             let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
-            let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
+            let (win_w, margin) = if pin_win { (340.0, 22.0) } else { (440.0, 16.0) };
             let content_h = egui::CentralPanel::default()
                 .frame(
                     egui::Frame::none()
-                        .fill(pal.card)
-                        .stroke(Stroke::new(1.0, pal.line))
-                        .rounding(Rounding::same(12.0))
+                        .fill(pal.side)
+                        .stroke(Stroke::new(1.4, pal.acc))
+                        .rounding(Rounding::same(14.0))
                         .inner_margin(Margin::same(margin)),
                 )
                 .show(ctx, |ui| {
@@ -84,8 +84,9 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
-        egui::TopBottomPanel::bottom("dock")
-            .exact_height(56.0)
+        egui::SidePanel::left("rail")
+            .exact_width(196.0)
+            .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::none().fill(pal.side))
             .show(ctx, |ui| {
@@ -140,12 +141,15 @@ impl App {
     fn header_v17(&mut self, ui: &mut egui::Ui, pal: Palette) -> Option<Tab> {
         let mut go = None;
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 40.0), egui::Sense::hover());
-            let c = r.center();
-            ui.painter().circle_stroke(c, 11.0, Stroke::new(1.4, pal.acc));
-            ui.painter().circle_filled(c, 5.0, pal.acc);
-            ui.painter().circle_stroke(c, 17.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.acc.r(), pal.acc.g(), pal.acc.b(), 70)));
-            ui.label(egui::RichText::new("Typed").size(30.0).strong().color(pal.ink));
+            let title = match self.tab {
+                Tab::Home => "Состояние",
+                Tab::Apps => "Программы",
+                Tab::Words => "Словарь",
+                Tab::Settings => "Настройки",
+                Tab::Vault => "Сейф",
+                Tab::Donate => "О программе",
+            };
+            ui.label(egui::RichText::new(title).size(26.0).strong().color(pal.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let open = self.vault.is_unlocked();
                 let state = self.vault.state_text();
@@ -165,10 +169,7 @@ impl App {
                 if resp.clicked() {
                     go = Some(Tab::Vault);
                 }
-                ui.add_space(8.0);
-                if theme::muted_link(ui, pal, "О программе").clicked() {
-                    go = Some(Tab::Donate);
-                }
+
             });
         });
         go
@@ -176,40 +177,42 @@ impl App {
 
     fn dock(&mut self, ui: &mut egui::Ui, pal: Palette) -> Option<Tab> {
         let rect = ui.max_rect();
-        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, pal.line));
-        let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки"), (Tab::Vault, "Сейф")];
-        let gals: Vec<_> = items
-            .iter()
-            .map(|(t, l)| {
-                let on = self.tab == *t;
-                ui.fonts(|f| f.layout_no_wrap((*l).to_owned(), egui::FontId::proportional(14.0), if on { pal.ink } else { pal.faint }))
-            })
-            .collect();
-        let gap = 36.0;
-        let widths: Vec<f32> = items.iter().zip(&gals).map(|((t, _), g)| g.size().x + if *t == Tab::Vault { 20.0 } else { 0.0 }).collect();
-        let total: f32 = widths.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
-        let mut x = rect.center().x - total / 2.0;
-        let stale = self.copies_mark_visible();
+        ui.painter().line_segment([rect.right_top(), rect.right_bottom()], Stroke::new(1.0, pal.line));
         let mut go = None;
-        for (i, (t, _)) in items.iter().enumerate() {
-            let w = widths[i];
-            let hit = egui::Rect::from_min_max(egui::pos2(x - 10.0, rect.top()), egui::pos2(x + w + 10.0, rect.bottom()));
-            let resp = ui.interact(hit, ui.id().with(("dock", i)), egui::Sense::click());
+        let brand = egui::Rect::from_min_size(rect.min + Vec2::new(20.0, 22.0), Vec2::new(rect.width() - 40.0, 40.0));
+        let c = egui::pos2(brand.left() + 16.0, brand.center().y);
+        super::v17::hex(ui.painter(), c, 15.0, Color32::TRANSPARENT, Stroke::new(1.2, pal.acc));
+        super::v17::hex(ui.painter(), c, 8.0, pal.acc, Stroke::NONE);
+        ui.painter().text(egui::pos2(brand.left() + 40.0, brand.center().y), egui::Align2::LEFT_CENTER, "Typed", egui::FontId::proportional(26.0), pal.ink);
+        let items = [(Tab::Home, "Главная"), (Tab::Apps, "Программы"), (Tab::Words, "Словарь"), (Tab::Settings, "Настройки"), (Tab::Vault, "Сейф"), (Tab::Donate, "О программе")];
+        let stale = self.copies_mark_visible();
+        for (i, (t, lab)) in items.iter().enumerate() {
+            let y = if *t == Tab::Donate { rect.bottom() - 56.0 } else if *t == Tab::Vault { rect.top() + 96.0 + 4.0 * 44.0 + 24.0 } else { rect.top() + 96.0 + i as f32 * 44.0 };
+            let r = egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, y), Vec2::new(rect.width() - 24.0, 38.0));
+            let resp = ui.interact(r, ui.id().with(("rail", i)), egui::Sense::click());
             let on = self.tab == *t;
-            let col = if on || resp.hovered() { pal.ink } else { pal.faint };
-            let cy = rect.center().y;
-            let mut tx = x;
-            if *t == Tab::Vault {
-                super::v17::lock_icon(ui.painter(), egui::pos2(x + 6.0, cy - 1.0), 11.0, col, self.vault.is_unlocked());
-                tx += 20.0;
-                if stale {
-                    ui.painter().circle_filled(egui::pos2(x + w + 4.0, cy - 9.0), 3.0, pal.warn);
-                }
-            }
-            let g = gals[i].clone();
-            ui.painter().galley_with_override_text_color(egui::pos2(tx, cy - g.size().y / 2.0), g, col);
+            let p = ui.painter();
             if on {
-                ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x - 6.0, rect.top() - 1.0), egui::pos2(x + w + 6.0, rect.top() + 2.0)), 1.5, pal.acc);
+                p.rect_filled(r, 9.0, pal.acc_soft);
+            } else if resp.hovered() {
+                p.rect_filled(r, 9.0, pal.inset);
+            }
+            let hc = egui::pos2(r.left() + 20.0, r.center().y);
+            if *t == Tab::Vault {
+                super::v17::lock_icon(p, hc, 12.0, if on { pal.acc } else { pal.faint }, self.vault.is_unlocked());
+            } else if on {
+                super::v17::hex(p, hc, 6.5, pal.acc, Stroke::NONE);
+            } else {
+                super::v17::hex(p, hc, 6.0, Color32::TRANSPARENT, Stroke::new(1.2, pal.faint));
+            }
+            let col = if on { pal.ink } else if resp.hovered() { pal.ink } else { pal.mutd };
+            p.text(egui::pos2(r.left() + 40.0, r.center().y), egui::Align2::LEFT_CENTER, *lab, egui::FontId::proportional(14.5), col);
+            if *t == Tab::Vault {
+                let st = self.vault.state_text();
+                p.text(egui::pos2(r.left() + 40.0, r.bottom() + 8.0), egui::Align2::LEFT_CENTER, st, egui::FontId::proportional(11.5), pal.faint);
+                if stale {
+                    p.circle_filled(egui::pos2(r.right() - 12.0, r.center().y), 3.5, pal.warn);
+                }
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -217,7 +220,6 @@ impl App {
             if resp.clicked() {
                 go = Some(*t);
             }
-            x += w + gap;
         }
         go
     }
@@ -375,7 +377,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Уверенность исправления").size(14.5).strong().color(pal.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("p · mf · f").size(12.0).italics().color(pal.faint));
+                    ui.label(egui::RichText::new("плотность решётки").size(12.0).color(pal.faint));
                 });
             });
             if let Some(b) = super::v17::confidence(ui, pal, self.cfg.boldness) {

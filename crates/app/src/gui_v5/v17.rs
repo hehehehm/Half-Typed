@@ -61,77 +61,55 @@ fn height_field(cols: usize, rows: usize, seed: u64) -> Vec<f32> {
     z
 }
 
+fn chladni(x: f32, y: f32, n: f32, m: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    (n * pi * x).cos() * (m * pi * y).cos() - (m * pi * x).cos() * (n * pi * y).cos()
+}
+
 fn build_backdrop(rect: Rect) -> Vec<Shape> {
     let w = rect.width().max(32.0);
     let h = rect.height().max(32.0);
-    let cols = ((w / 6.0) as usize).clamp(8, 400);
-    let rows = ((h / 6.0) as usize).clamp(8, 400);
-    let z = height_field(cols, rows, 16);
-    let sx = w / (cols - 1) as f32;
-    let sy = h / (rows - 1) as f32;
     let mut out = Vec::new();
-    let levels = 11;
-    for li in 0..levels {
-        let lv = 0.1 + 0.82 * li as f32 / (levels - 1) as f32;
-        let a = (34.0 * (0.6 + 0.8 * li as f32 / levels as f32)).min(60.0) as u8;
-        let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 100, 108, a));
-        for y in 0..rows - 1 {
-            for x in 0..cols - 1 {
-                let v00 = z[y * cols + x];
-                let v10 = z[y * cols + x + 1];
-                let v11 = z[(y + 1) * cols + x + 1];
-                let v01 = z[(y + 1) * cols + x];
-                let idx = (v00 >= lv) as u8 | (((v10 >= lv) as u8) << 1) | (((v11 >= lv) as u8) << 2) | (((v01 >= lv) as u8) << 3);
-                if idx == 0 || idx == 15 {
-                    continue;
-                }
-                let ip = |x0: f32, y0: f32, a0: f32, x1: f32, y1: f32, a1: f32| {
-                    let d = a1 - a0;
-                    let t = if d.abs() < 1e-9 { 0.5 } else { ((lv - a0) / d).clamp(0.0, 1.0) };
-                    Pos2::new(rect.left() + (x0 + (x1 - x0) * t) * sx, rect.top() + (y0 + (y1 - y0) * t) * sy)
-                };
-                let (fx, fy) = (x as f32, y as f32);
-                let tp = ip(fx, fy, v00, fx + 1.0, fy, v10);
-                let rt = ip(fx + 1.0, fy, v10, fx + 1.0, fy + 1.0, v11);
-                let bt = ip(fx, fy + 1.0, v01, fx + 1.0, fy + 1.0, v11);
-                let lf = ip(fx, fy, v00, fx, fy + 1.0, v01);
-                let segs: &[(Pos2, Pos2)] = match idx {
-                    1 | 14 => &[(lf, tp)],
-                    2 | 13 => &[(tp, rt)],
-                    3 | 12 => &[(lf, rt)],
-                    4 | 11 => &[(rt, bt)],
-                    5 => &[(lf, tp), (rt, bt)],
-                    6 | 9 => &[(tp, bt)],
-                    7 | 8 => &[(lf, bt)],
-                    10 => &[(tp, rt), (lf, bt)],
-                    _ => &[],
-                };
-                for (p, q) in segs {
-                    out.push(Shape::line_segment([*p, *q], stroke));
-                }
-            }
-        }
+    let s = 46.0f32;
+    let lat = Stroke::new(1.0, Color32::from_rgba_unmultiplied(96, 112, 200, 26));
+    let rh = s * 0.866;
+    let rows = (h / rh) as i32 + 2;
+    for r in 0..rows {
+        let y = r as f32 * rh;
+        out.push(Shape::line_segment([Pos2::new(0.0, y), Pos2::new(w, y)], lat));
     }
-    let mut rng = Lcg(23);
-    let n = ((w * h) / 4200.0) as usize;
-    let cols_dot = [
-        Color32::from_rgb(236, 196, 72),
-        Color32::from_rgb(236, 196, 72),
-        Color32::from_rgb(92, 143, 214),
-        Color32::from_rgb(210, 70, 126),
-        Color32::from_rgb(166, 170, 184),
-    ];
-    for _ in 0..n {
-        let p = Pos2::new(rect.left() + rng.next() * w, rect.top() + rng.next() * h);
-        let c = cols_dot[(rng.next() * 5.0) as usize % 5];
-        let r = 0.7 + rng.next() * 0.8;
-        let a = (70.0 + rng.next() * 100.0) as u8;
-        out.push(Shape::circle_filled(p, r, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)));
-        if rng.next() < 0.13 {
-            out.push(Shape::circle_stroke(p, r * 4.2, Stroke::new(1.0, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 40))));
+    let span = (w + h) / s + 2.0;
+    for k in -(span as i32)..(span as i32) {
+        let x0 = k as f32 * s;
+        out.push(Shape::line_segment([Pos2::new(x0, 0.0), Pos2::new(x0 + h / 1.732, h)], lat));
+        out.push(Shape::line_segment([Pos2::new(x0, 0.0), Pos2::new(x0 - h / 1.732, h)], lat));
+    }
+    let mut rng = Lcg(31);
+    let tries = ((w * h) / 90.0) as usize;
+    for _ in 0..tries {
+        let ux = rng.next();
+        let uy = rng.next();
+        let f = chladni(ux * 1.3, uy * 1.3 * h / w.max(1.0), 3.0, 5.0);
+        if f.abs() < 0.05 {
+            let a = (40.0 + rng.next() * 60.0) as u8;
+            let c = if rng.next() < 0.75 { Color32::from_rgba_unmultiplied(196, 228, 92, a) } else { Color32::from_rgba_unmultiplied(124, 224, 195, a) };
+            out.push(Shape::circle_filled(Pos2::new(ux * w, uy * h), 0.6 + rng.next() * 0.7, c));
         }
     }
     out
+}
+
+pub fn hex_points(c: Pos2, r: f32, rot: f32) -> Vec<Pos2> {
+    (0..6)
+        .map(|k| {
+            let a = rot + std::f32::consts::PI / 3.0 * k as f32;
+            Pos2::new(c.x + r * a.cos(), c.y + r * a.sin())
+        })
+        .collect()
+}
+
+pub fn hex(p: &egui::Painter, c: Pos2, r: f32, fill: Color32, stroke: Stroke) {
+    p.add(Shape::convex_polygon(hex_points(c, r, std::f32::consts::PI / 6.0), fill, stroke));
 }
 
 pub fn backdrop(ui: &Ui, pal: Palette, rect: Rect) {
@@ -161,34 +139,45 @@ pub fn backdrop(ui: &Ui, pal: Palette, rect: Rect) {
 
 pub fn field_rings(ui: &Ui, center: Pos2, col: Color32, label: &str, pal: Palette) {
     let p = ui.painter();
-    let r0 = 40.0f32;
-    let tilt = -0.42f32;
-    let (ca, sa) = (tilt.cos(), tilt.sin());
-    let shells = [0.55f32, 0.9, 1.3, 1.8, 2.4, 3.0];
-    for (i, l) in shells.iter().enumerate() {
-        let a = (215 - i as i32 * 24).max(40) as u8;
-        let st = Stroke::new(if i < 3 { 1.2 } else { 0.9 }, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a));
-        for side in [1.0f32, -1.0] {
-            let pts: Vec<Pos2> = (0..=48)
-                .map(|k| {
-                    let th = 0.06 + (std::f32::consts::PI - 0.12) * k as f32 / 48.0;
-                    let r = l * r0 * th.sin().powi(2);
-                    let px = side * r * th.sin();
-                    let py = r * th.cos();
-                    Pos2::new(center.x + px * ca - py * sa, center.y + px * sa + py * ca)
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
+    let r0 = 84.0f32;
+    let key = egui::Id::new(("v18-plate", col.r(), col.g(), col.b()));
+    let cached: Option<Arc<Vec<Shape>>> = ui.ctx().data(|d| d.get_temp(key));
+    let shapes = match cached {
+        Some(s) => s,
+        None => {
+            let mut v = Vec::new();
+            let mut rng = Lcg(7);
+            for _ in 0..5200 {
+                let x = rng.next() * 2.0 - 1.0;
+                let y = rng.next() * 2.0 - 1.0;
+                if x.abs() * 0.866 + y.abs() * 0.5 > 0.86 || y.abs() > 0.86 {
+                    continue;
+                }
+                let f = chladni((x + 1.0) / 2.0, (y + 1.0) / 2.0, 2.0, 5.0);
+                if f.abs() < 0.07 {
+                    let a = (120.0 + rng.next() * 120.0) as u8;
+                    v.push(Shape::circle_filled(Pos2::new(x * r0, y * r0), 0.8 + rng.next() * 0.6, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a)));
+                }
+            }
+            let s = Arc::new(v);
+            ui.ctx().data_mut(|d| d.insert_temp(key, s.clone()));
+            s
         }
+    };
+    hex(p, center, r0 + 6.0, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 14), Stroke::new(1.4, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 170)));
+    for (k, f) in [0.72f32, 0.48].iter().enumerate() {
+        hex(p, center, r0 * f, Color32::TRANSPARENT, Stroke::new(1.0, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 70 - k as u8 * 20)));
     }
-    for (k, rr) in [0.62f32, 0.84, 1.1].iter().enumerate() {
-        let a = (150 - k as i32 * 40) as u8;
-        p.circle_stroke(center, r0 * rr, Stroke::new(1.2, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a)));
+    let off = center.to_vec2();
+    let mut v = Vec::with_capacity(shapes.len());
+    for s in shapes.iter() {
+        let mut s = s.clone();
+        s.translate(off);
+        v.push(s);
     }
-    p.circle_filled(center, 28.0, col);
-    p.circle_stroke(center, 28.0, Stroke::new(1.2, lighten(col, 0.5)));
-    let _ = pal;
-    p.text(center, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(24.0), Color32::from_rgb(255, 244, 248));
+    p.extend(v);
+    hex(p, center, 27.0, col, Stroke::new(1.2, lighten(col, 0.5)));
+    p.text(center, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(22.0), pal.on_acc);
 }
 
 pub fn lighten(c: Color32, t: f32) -> Color32 {
@@ -207,51 +196,58 @@ pub fn caption(ui: &mut Ui, pal: Palette, text: &str) {
 }
 
 pub fn confidence(ui: &mut Ui, pal: Palette, value: Boldness) -> Option<Boldness> {
-    let opts = [(Boldness::Cautious, "p", "Осторожно"), (Boldness::Typical, "mf", "Обычно"), (Boldness::Bold, "f", "Смело")];
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 92.0), egui::Sense::hover());
-    let p = ui.painter().clone();
-    let top = rect.top() + 14.0;
-    let st = Stroke::new(1.0, pal.line2);
-    for i in 0..5 {
-        let y = top + i as f32 * 8.0;
-        p.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], st);
-    }
-    p.line_segment([Pos2::new(rect.left(), top), Pos2::new(rect.left(), top + 32.0)], Stroke::new(1.4, pal.line2));
-    p.line_segment([Pos2::new(rect.right(), top), Pos2::new(rect.right(), top + 32.0)], Stroke::new(1.4, pal.line2));
-    p.line_segment([Pos2::new(rect.right() - 4.0, top), Pos2::new(rect.right() - 4.0, top + 32.0)], Stroke::new(2.4, pal.line2));
-    let mut x = rect.left() + 16.0;
+    let opts = [(Boldness::Cautious, 11.0f32, "Осторожно"), (Boldness::Typical, 16.0, "Обычно"), (Boldness::Bold, 21.0, "Смело")];
     let mut picked = None;
-    for (i, (v, mark, lab)) in opts.iter().enumerate() {
-        let lg = ui.fonts(|f| f.layout_no_wrap((*lab).to_owned(), egui::FontId::proportional(13.0), pal.ink));
-        let sw = (lg.size().x + 40.0).max(104.0);
-        let seg = Rect::from_min_size(Pos2::new(x, top - 8.0), Vec2::new(sw, 76.0));
-        let resp = ui.interact(seg, ui.id().with(("v17-conf", i)), egui::Sense::click());
-        let on = value == *v;
-        let box_r = Rect::from_min_max(Pos2::new(x, top - 8.0), Pos2::new(x + sw, top + 40.0));
-        if on {
-            p.rect(box_r, 8.0, pal.acc_soft, Stroke::new(1.4, pal.acc));
-        } else if resp.hovered() {
-            p.rect(box_r, 8.0, Color32::TRANSPARENT, Stroke::new(1.0, pal.line2));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (i, (v, r, lab)) in opts.iter().enumerate() {
+            let on = value == *v;
+            let g = ui.fonts(|f| f.layout_no_wrap((*lab).to_owned(), egui::FontId::proportional(13.0), pal.ink));
+            let w = g.size().x + 64.0;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 56.0), egui::Sense::click());
+            let p = ui.painter();
+            let fill = if on { pal.acc_soft } else if resp.hovered() { pal.inset } else { Color32::TRANSPARENT };
+            p.rect(rect, 10.0, fill, Stroke::new(if on { 1.4 } else { 1.0 }, if on { pal.acc } else { pal.line2 }));
+            let c = Pos2::new(rect.left() + 26.0, rect.center().y);
+            for k in 0..=i {
+                let rr = 6.0 + k as f32 * 5.0;
+                hex(p, c, rr, Color32::TRANSPARENT, Stroke::new(1.0, if on { pal.acc } else { pal.faint }));
+            }
+            hex(p, c, *r * 0.32, if on { pal.acc } else { pal.faint }, Stroke::NONE);
+            p.galley(Pos2::new(rect.left() + 48.0, rect.center().y - g.size().y / 2.0), g, if on { pal.ink } else { pal.mutd });
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() && !on {
+                picked = Some(*v);
+            }
         }
-        let plate = Rect::from_min_max(Pos2::new(x + 4.0, top + 6.0), Pos2::new(x + sw - 4.0, top + 26.0));
-        p.rect_filled(plate, 4.0, if pal.dark { Color32::from_rgb(25, 27, 39) } else { Color32::WHITE });
-        let mcol = if on { pal.acc } else { pal.mutd };
-        let mut job = egui::text::LayoutJob::default();
-        job.append(mark, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(21.0), color: mcol, italics: true, ..Default::default() });
-        let mg = ui.fonts(|f| f.layout_job(job));
-        p.galley(Pos2::new(x + sw / 2.0, top + 16.0) - mg.size() / 2.0, mg, mcol);
-        let lcol = if on { pal.ink } else { pal.mutd };
-        p.text(Pos2::new(x + sw / 2.0, top + 56.0), egui::Align2::CENTER_CENTER, *lab, egui::FontId::proportional(13.0), lcol);
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() && !on {
-            picked = Some(*v);
-        }
-        x += sw + 10.0;
-    }
+    });
     picked
+}
+
+pub fn pin_cells(ui: &mut Ui, pal: Palette, filled: usize, total: usize) {
+    let w = total as f32 * 30.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::hover());
+    let x0 = rect.center().x - w / 2.0 + 15.0;
+    let p = ui.painter();
+    for k in 0..total {
+        let c = Pos2::new(x0 + k as f32 * 30.0, rect.center().y);
+        if k < filled {
+            hex(p, c, 10.0, pal.acc, Stroke::NONE);
+        } else {
+            hex(p, c, 10.0, Color32::TRANSPARENT, Stroke::new(1.2, pal.line2));
+        }
+    }
+}
+
+pub fn emblem(ui: &mut Ui, pal: Palette, open: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 88.0), egui::Sense::hover());
+    let c = rect.center();
+    let p = ui.painter();
+    hex(p, c, 40.0, Color32::TRANSPARENT, Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.acc.r(), pal.acc.g(), pal.acc.b(), 70)));
+    hex(p, c, 31.0, pal.acc_soft, Stroke::new(1.4, pal.acc));
+    lock_icon(p, c, 24.0, pal.acc, open);
 }
 
 pub fn lock_icon(p: &egui::Painter, c: Pos2, sz: f32, col: Color32, open: bool) {

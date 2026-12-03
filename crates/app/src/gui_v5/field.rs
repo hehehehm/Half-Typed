@@ -142,7 +142,7 @@ pub fn track(p: &egui::Painter, pts: &[Pos2], col: Color32, wd: f32, ticks: bool
     let b = pts[pts.len() - 1];
     if (b.y - a.y).abs() > (b.x - a.x).abs() {
         let x = (a.x + b.x) / 2.0;
-        p.line_segment([Pos2::new(x, a.y), Pos2::new(x, b.y)], Stroke::new(wd * s, mix(COPPER, DUST, 0.35)));
+        p.line_segment([Pos2::new(x, a.y), Pos2::new(x, b.y)], Stroke::new(wd * s, alpha(SILVER, 120)));
     } else {
         let y = (a.y + b.y) / 2.0;
         staff(p, Pos2::new(a.x.min(b.x), y), (b.x - a.x).abs(), 5, 3.0 * s, staff_col(false), wd * 0.6, false);
@@ -211,18 +211,29 @@ pub fn kind_col(k: Kind) -> Color32 {
 }
 
 pub fn contact(p: &egui::Painter, c: Pos2, r: f32, k: Kind, active: bool, light: bool) {
-    let s = r / 9.0;
-    let dim = |col: Color32| if active { col } else { mix(col, if light { Color32::from_rgb(200, 196, 184) } else { Color32::from_rgb(40, 36, 30) }, 0.45) };
+    let mag = if light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+    let silver = if light { Color32::from_rgb(70, 84, 116) } else { SILVER };
+    let col = if active { mag } else { silver };
+    p.circle_filled(c, r * 1.7, alpha(col, 30));
+    p.circle_stroke(c, r * 1.15, Stroke::new(0.9, alpha(col, 170)));
     match k {
-        Kind::Ru => {
-            stemmed(p, c, false, true, dim(CORAL), 16.0 * s, r * 0.42);
-        }
-        Kind::En => {
-            stemmed(p, c, true, true, dim(AQUA), 16.0 * s, r * 0.42);
-        }
         Kind::Auto => {
-            stemmed(p, Pos2::new(c.x, c.y + 4.0 * s), false, true, dim(CORAL), 13.0 * s, r * 0.36);
-            stemmed(p, Pos2::new(c.x, c.y - 4.0 * s), true, true, dim(AQUA), 13.0 * s, r * 0.36);
+            p.circle_stroke(c, r * 0.7, Stroke::new(1.1, col));
+            p.circle_filled(c, r * 0.25, col);
+        }
+        _ => {
+            p.circle_stroke(c, r * 0.62, Stroke::new(1.2, col));
+            p.circle_filled(c, r * 0.3, col);
+            let sgn = if k == Kind::Ru { -1.0 } else { 1.0 };
+            let pts: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let t = i as f32 / 14.0;
+                    let a = sgn * t * 1.3 * std::f32::consts::TAU - 1.2;
+                    let q = r * (0.45 + 0.5 * t);
+                    Pos2::new(c.x + q * a.cos(), c.y + q * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(pts, Stroke::new(1.0, alpha(col, 220))));
         }
     }
 }
@@ -553,19 +564,19 @@ pub fn fermata(p: &egui::Painter, c: Pos2, col: Color32, r: f32) {
 }
 
 pub fn word_motif(p: &egui::Painter, c: Pos2, group: u8, s: f32) {
-    staff(p, Pos2::new(c.x - 36.0 * s, c.y), 72.0 * s, 3, 4.4 * s, mix(COPPER, DUST, 0.3), 0.7, false);
+    let mag = MAGENTA;
+    let silver = SILVER;
     match group {
         0 => {
-            stemmed(p, Pos2::new(c.x - 8.0 * s, c.y + 4.0 * s), false, true, CORAL, 12.0 * s, 3.6 * s);
-            stemmed(p, Pos2::new(c.x + 10.0 * s, c.y + 6.0 * s), false, true, CORAL, 12.0 * s, 3.6 * s);
-            slur(p, c.x - 14.0 * s, c.y - 10.0 * s, c.x + 16.0 * s, c.y - 10.0 * s, CORAL, -6.0 * s);
+            gyre(p, Pos2::new(c.x - 9.0 * s, c.y), 16.0 * s, "RU", true, mag, silver, false);
+            gyre(p, Pos2::new(c.x + 9.0 * s, c.y), 16.0 * s, "EN", true, mag, silver, false);
         }
         1 => {
-            qrest(p, c, mix(DUST, Color32::from_rgb(196, 192, 178), 0.3), 10.0 * s);
+            gyre(p, c, 22.0 * s, "EN", false, mag, silver, false);
         }
         _ => {
-            nhead(p, c, 4.2 * s, false, AQUA);
-            el(p, c, 7.0 * s, 7.0 * s, None, Some((mix(AQUA, Color32::from_rgb(236, 230, 218), 0.25), 0.8)));
+            gyre(p, c, 18.0 * s, "EN", false, mag, silver, false);
+            p.circle_stroke(c, 24.0 * s, Stroke::new(0.9, mix(Color32::from_rgb(96, 220, 168), silver, 0.3)));
         }
     }
 }
@@ -910,7 +921,7 @@ impl crate::gui::App {
         entries.sort_by(|a, b| crate::icons::basename(&a.0).to_lowercase().cmp(&crate::icons::basename(&b.0).to_lowercase()));
         let (hidden, shown): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(id, _)| crate::app_id::is_hidden_app(id));
 
-        let panes = [(false, format!("голоса · {}", self.cfg.apps.len())), (true, format!("tacet · исключения · {}", self.cfg.exception_apps.len()))];
+        let panes = [(false, format!("вихри · {}", self.cfg.apps.len())), (true, format!("исключения · {}", self.cfg.exception_apps.len()))];
         let mut px = m.p(48.0, 98.0).x;
         for (i, (is_exc, lab)) in panes.iter().enumerate() {
             let g = ui.fonts(|f| f.layout_no_wrap(lab.clone(), FontId::proportional(m.r(12.0).max(10.5)), ink.pale));
@@ -929,7 +940,7 @@ impl crate::gui::App {
         }
 
         let fr = Rect::from_min_max(m.p(330.0, 86.0), m.p(560.0, 110.0));
-        let fresp = text_field(ui, fr, &mut self.app_draft, "новая партия: программа или путь", ink, false);
+        let fresp = text_field(ui, fr, &mut self.app_draft, "новый вихрь: программа или путь", ink, false);
         let mut submit = fresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         match self.app_suggest(ui, &fresp, PING, None) {
             crate::gui::SuggestPick::Submit(_) => submit = true,
@@ -957,7 +968,9 @@ impl crate::gui::App {
             changed |= self.add_app_entry();
         }
 
-        let list_x = 170.0;
+        let list_x = 150.0;
+        let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+        let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
         let top = 140.0;
         let bottom = 575.0;
         let n = shown.len();
@@ -973,23 +986,23 @@ impl crate::gui::App {
             let p = ui.painter().clone();
             let mm = Map { origin: Pos2::new(m.origin.x, area.top()), sx: m.sx, sy: m.sy, s: m.s };
             if n == 0 {
-                label(ui, mm.p(list_x + 40.0, 150.0), Align2::LEFT_CENTER, "пока нет голосов", m.r(12.0), ink.note, ink);
+                label(ui, mm.p(list_x + 40.0, 150.0), Align2::LEFT_CENTER, "пока нет вихрей", m.r(12.0), ink.note, ink);
             }
             for i in 0..n {
                 let y = top - 124.0 + step * i as f32;
                 let c = mm.p(list_x, y + 124.0 - 124.0 + 0.0);
                 let c = Pos2::new(gx, c.y);
                 let (id, lang) = &shown[i];
-                let st_x = 250.0;
-                staff(&p, Pos2::new(m.p(st_x, 0.0).x, c.y), 230.0 * m.sx, 5, 6.5 * m.sy, staff_col(ink.light), 0.9, true);
                 let lay = if exceptions { "AUTO" } else { lang_name(*lang) };
-                layout_voice(&p, &Map { origin: Pos2::new(0.0, 0.0), sx: m.sx, sy: m.sy, s: m.s }, (st_x + 24.0) * m.sx + m.origin.x / m.sx, (c.y - m.origin.y) / m.sy, 6.5, if lay == "Авто" { "AUTO" } else { lay }, i == 0 || exceptions);
+                let lk = if lay == "Авто" { "AUTO" } else { lay };
+                gyre(&p, c, m.r(30.0), lk, i == 0 && !exceptions, mag, silver, ink.light);
+                pole(&p, c, m.r(4.5), if i == 0 && !exceptions { mag } else { silver }, i == 0 && !exceptions, ink.light);
                 let tag = if exceptions {
-                    format!("{}  ·  tacet", crate::icons::basename(id))
+                    format!("{}  ·  исключение", crate::icons::basename(id))
                 } else {
-                    format!("{}{}  ·  {}", if i == 0 { "сейчас · " } else { "" }, crate::icons::basename(id), lang_name(*lang))
+                    format!("{}{}", if i == 0 { "сейчас · " } else { "" }, crate::icons::basename(id))
                 };
-                let tr = annotation(ui, Pos2::new(m.p(st_x - 8.0, 0.0).x, c.y), Side::L, &tag, m.r(12.5).max(10.5), m.r(10.0), ink.pale, ink);
+                let tr = annotation(ui, Pos2::new(c.x + m.r(40.0), c.y), Side::R, &tag, m.r(12.5).max(10.5), m.r(8.0), ink.pale, ink);
                 let resp = hit(ui, c, m.r(27.0), &format!("prog{i}"));
                 hover_ring(ui, c, m.r(18.0), &resp);
                 if resp.clicked() && !exceptions {
@@ -999,10 +1012,10 @@ impl crate::gui::App {
                     }
                 }
                 let _ = tr;
-                let mut rx = m.p(st_x, 0.0).x;
+                let mut rx = tr.right() + m.r(6.0);
                 if !exceptions {
                     for (j, (l, lab)) in [(Lang::Ru, "RU"), (Lang::En, "EN")].iter().enumerate() {
-                        let lc = Pos2::new(rx + m.r(12.0) + j as f32 * m.r(26.0), c.y + m.r(26.0));
+                        let lc = Pos2::new(rx + m.r(12.0) + j as f32 * m.r(26.0), c.y);
                         let lr = Rect::from_center_size(lc, Vec2::new(m.r(24.0), m.r(18.0)));
                         let lresp = ui.interact(lr, ui.id().with(("field-proglang", i, j)), Sense::click());
                         let on = *lang == Some(*l);
@@ -1013,7 +1026,7 @@ impl crate::gui::App {
                     }
                     rx += m.r(70.0);
                 }
-                let dc = Pos2::new(rx + m.r(30.0), c.y + m.r(26.0));
+                let dc = Pos2::new(rx + m.r(30.0), c.y);
                 let dr = Rect::from_center_size(dc, Vec2::new(m.r(60.0), m.r(18.0)));
                 let dresp = ui.interact(dr, ui.id().with(("field-progdrop", i)), Sense::click());
                 let dlab = if exceptions { "вернуть" } else { "вынести" };
@@ -1038,36 +1051,45 @@ impl crate::gui::App {
             crate::controller::request_layout(&self.path, &id, lang);
         }
 
-        let lk = Rect::from_min_max(m.p(540.0, 130.0), m.p(920.0, 300.0));
-        plate_box(&p, lk, ink, mix(COPPER, DUST, 0.25), m.r(5.0));
-        p.line_segment([Pos2::new(lk.left() + m.r(8.0), lk.top()), Pos2::new(lk.right() - m.r(8.0), lk.top())], Stroke::new(1.4, mix(COPPER, BRASS, 0.3)));
-        label(ui, Pos2::new(lk.left() + m.r(16.0), lk.top() + m.r(18.0)), Align2::LEFT_CENTER, "исключения · tacet", m.r(11.5).max(9.5), ink.pale, ink);
         let exc: Vec<String> = self.cfg.exception_apps.iter().cloned().collect();
-        for i in 0..3 {
-            let yy = lk.top() + lk.height() * (0.38 + i as f32 * 0.26);
-            if let Some(id) = exc.get(i) {
-                label(ui, Pos2::new(lk.left() + lk.width() * 0.26, yy), Align2::RIGHT_CENTER, crate::icons::basename(id), m.r(11.0).max(9.0), ink.pale, ink);
-                staff(&p, Pos2::new(lk.left() + lk.width() * 0.3, yy), lk.width() * 0.6, 3, 4.2 * m.sy, staff_col(ink.light), 0.7, true);
-                qrest(&p, Pos2::new(lk.left() + lk.width() * 0.6, yy), mix(DUST, ink.note, 0.3), 10.0 * s);
-            }
+        let ec = m.p(700.0, 215.0);
+        for k in 0..3 {
+            p.circle_stroke(ec, m.r(46.0 + k as f32 * 12.0), Stroke::new(0.8, alpha(silver, 120 - k as u8 * 25)));
+        }
+        pole(&p, ec, m.r(7.0), silver, false, ink.light);
+        label(ui, Pos2::new(ec.x, ec.y - m.r(96.0)), Align2::CENTER_CENTER, &format!("исключения · {}", exc.len()), m.r(12.0).max(10.0), ink.pale, ink);
+        for (i, id) in exc.iter().take(3).enumerate() {
+            let yy = ec.y - m.r(20.0) + i as f32 * m.r(22.0);
+            let xx = ec.x + m.r(86.0);
+            label(ui, Pos2::new(xx, yy), Align2::LEFT_CENTER, crate::icons::basename(id), m.r(11.0).max(9.0), ink.pale, ink);
         }
         if exc.is_empty() {
-            label(ui, Pos2::new(lk.left() + lk.width() * 0.1, lk.top() + lk.height() * 0.5), Align2::LEFT_CENTER, "пусто · tacet", m.r(10.5).max(9.0), ink.note, ink);
+            label(ui, Pos2::new(ec.x + m.r(86.0), ec.y), Align2::LEFT_CENTER, "пусто", m.r(10.5).max(9.0), ink.note, ink);
         }
-        let lkr = ui.interact(lk, ui.id().with("field-locker"), Sense::click());
+        let lkr = ui.interact(Rect::from_center_size(ec, Vec2::splat(m.r(150.0))), ui.id().with("field-locker"), Sense::click());
         if lkr.clicked() {
             self.apps_pane = crate::gui::AppsPane::Exceptions;
         }
 
-        let sb = Rect::from_min_max(m.p(540.0, 330.0), m.p(920.0, 600.0));
-        plate_box(&p, sb, ink, mix(COPPER, DUST, 0.25), m.r(5.0));
-        p.line_segment([Pos2::new(sb.left() + m.r(8.0), sb.top()), Pos2::new(sb.right() - m.r(8.0), sb.top())], Stroke::new(1.4, mix(COPPER, BRASS, 0.3)));
+        let hc = m.p(730.0, 455.0);
         let open_id = ui.id().with("field-hidden-open");
         let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(true);
-        label(ui, Pos2::new(sb.left() + m.r(16.0), sb.top() + m.r(16.0)), Align2::LEFT_CENTER, &format!("системные и автоматические · {} скрыты", hidden.len()), m.r(11.5).max(9.5), ink.pale, ink);
-        let tog = Rect::from_min_size(Pos2::new(sb.right() - m.r(120.0), sb.top() + m.r(6.0)), Vec2::new(m.r(110.0), m.r(20.0)));
+        let cage = if ink.light { Color32::from_rgb(120, 90, 130) } else { Color32::from_rgb(170, 120, 160) };
+        for k in 0..28 {
+            let a0 = k as f32 / 28.0 * std::f32::consts::TAU;
+            let a1 = a0 + 0.14;
+            let rr = m.r(104.0);
+            let pts: Vec<Pos2> = (0..=4).map(|j| {
+                let a = a0 + (a1 - a0) * j as f32 / 4.0;
+                Pos2::new(hc.x + rr * a.cos(), hc.y + rr * a.sin())
+            }).collect();
+            p.add(egui::Shape::line(pts, Stroke::new(1.1, cage)));
+        }
+        gyre(&p, hc, m.r(70.0), "AUTO", false, mag, silver, ink.light);
+        label(ui, Pos2::new(hc.x, hc.y + m.r(128.0)), Align2::CENTER_CENTER, &format!("системные и автоматические · {} скрыты", hidden.len()), m.r(11.5).max(9.5), ink.pale, ink);
+        let tog = Rect::from_center_size(Pos2::new(hc.x, hc.y + m.r(148.0)), Vec2::new(m.r(150.0), m.r(20.0)));
         let tresp = ui.interact(tog, ui.id().with("field-hidden-toggle"), Sense::click());
-        label(ui, tog.center(), Align2::CENTER_CENTER, if open { "закрыть кулису" } else { "открыть кулису" }, m.r(10.5).max(9.0), if tresp.hovered() { PING } else { ink.note }, ink);
+        label(ui, tog.center(), Align2::CENTER_CENTER, if open { "закрыть клетку" } else { "открыть клетку" }, m.r(10.5).max(9.0), if tresp.hovered() { mag } else { ink.note }, ink);
         if tresp.clicked() {
             open = !open;
             ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
@@ -1076,13 +1098,13 @@ impl crate::gui::App {
             let rows = hidden.len().min(4);
             for i in 0..rows {
                 let (id, lang) = &hidden[i];
-                let yy = sb.top() + sb.height() * (0.26 + i as f32 * 0.18);
-                let cx = sb.left() + sb.width() * 0.3;
-                staff(&p, Pos2::new(cx, yy), sb.width() * 0.6, 3, 4.2 * m.sy, staff_col(ink.light), 0.7, true);
-                nhead(&p, Pos2::new(cx + sb.width() * 0.3, yy), 3.2 * s, false, mix(DUST, ink.note, 0.3));
-                let t = format!("{}  ·  {}", crate::icons::basename(id), lang_name(*lang));
-                label(ui, Pos2::new(cx - m.r(10.0), yy), Align2::RIGHT_CENTER, &t, m.r(10.5).max(8.5), ink.pale, ink);
-                let resp = hit(ui, Pos2::new(cx, yy), m.r(16.0), &format!("hid{i}"));
+                let yy = hc.y + (i as f32 - (rows as f32 - 1.0) / 2.0) * m.r(24.0);
+                let px = hc.x + m.r(112.0);
+                let _ = id;
+                pole(&p, Pos2::new(px, yy), m.r(4.0), silver, false, ink.light);
+                let t = format!("{} · {}", crate::icons::basename(id), lang_name(*lang));
+                label(ui, Pos2::new(px + m.r(10.0), yy), Align2::LEFT_CENTER, &t, m.r(10.0).max(8.5), ink.pale, ink);
+                let resp = hit(ui, Pos2::new(px, yy), m.r(12.0), &format!("hid{i}"));
                 if resp.clicked() {
                     if let Some(l) = lang {
                         let nl = if *l == Lang::Ru { Lang::En } else { Lang::Ru };
@@ -1091,9 +1113,6 @@ impl crate::gui::App {
                         crate::controller::request_layout(&self.path, id, nl);
                     }
                 }
-            }
-            if hidden.len() > 4 {
-                label(ui, Pos2::new(sb.right() - m.r(16.0), sb.bottom() - m.r(14.0)), Align2::RIGHT_CENTER, &format!("ещё {} в глубине", hidden.len() - 4), m.r(10.0).max(9.0), ink.note, ink);
             }
         }
         if changed {
@@ -1121,13 +1140,12 @@ fn link_label(ui: &mut egui::Ui, c: Pos2, text: &str, sz: f32, on: bool, ink: In
 
 fn node(ui: &mut egui::Ui, c: Pos2, r: f32, on: bool, ink: Ink, id: impl std::hash::Hash) -> bool {
     let p = ui.painter().clone();
-    let seg = r * 2.2;
-    staff(&p, Pos2::new(c.x - seg, c.y), seg * 2.0, 5, r * 0.42, staff_col(ink.light), 0.7, false);
-    if on {
-        stemmed(&p, c, true, true, BRASS, r * 2.4, r * 0.5);
-    } else {
-        qrest(&p, c, mix(DUST, ink.note, 0.35), r * 1.3);
+    let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+    let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
+    for k in 0..3 {
+        p.circle_stroke(c, r * (1.1 + k as f32 * 0.55), Stroke::new(0.7, alpha(if on { mag } else { silver }, 150 - k as u8 * 35)));
     }
+    pole(&p, c, r * 0.55, if on { mag } else { silver }, on, ink.light);
     let resp = hit(ui, c, (r * 1.6).max(14.0), &format!("{:?}", ui.id().with(id)));
     hover_ring(ui, c, r, &resp);
     resp.clicked()
@@ -1156,7 +1174,7 @@ impl crate::gui::App {
             gx += w + m.r(26.0);
         }
         let fr = Rect::from_min_max(m.p(380.0, 88.0), m.p(640.0, 112.0));
-        let fresp = text_field(ui, fr, &mut self.word_draft, "новое слово · дописать мотив", ink, false);
+        let fresp = text_field(ui, fr, &mut self.word_draft, "новое слово · добавить узел", ink, false);
         let submit = fresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ac = Pos2::new(fr.right() + m.r(40.0), fr.center().y);
         if link_label(ui, ac, "вписать", m.r(12.5).max(10.5), false, ink, "wadd") || submit {
@@ -1198,7 +1216,7 @@ impl crate::gui::App {
             let mm = Map { origin: Pos2::new(m.origin.x, clip.top()), sx: m.sx, sy: m.sy, s: m.s };
             if list.is_empty() {
                 word_motif(&p2, mm.p(200.0, 60.0), group, s);
-                annotation(ui, mm.p(250.0, 60.0), Side::R, "пока пусто · допишите мотив выше", m.r(12.0).max(10.0), m.r(10.0), ink.note, ink);
+                annotation(ui, mm.p(250.0, 60.0), Side::R, "пока пусто · добавьте узел выше", m.r(12.0).max(10.0), m.r(10.0), ink.note, ink);
                 return;
             }
             let col_x = [190.0f32, 490.0, 790.0];
@@ -1229,13 +1247,17 @@ impl crate::gui::App {
 }
 
 fn echogram_box(p: &egui::Painter, r: Rect, ink: Ink, s: f32) {
-    plate_box(p, r, ink, mix(COPPER, DUST, 0.25), 5.0 * s);
-    p.line_segment([Pos2::new(r.left() + 8.0 * s, r.top()), Pos2::new(r.right() - 8.0 * s, r.top())], Stroke::new(1.4, mix(COPPER, BRASS, 0.3)));
-    let mm = Map { origin: Pos2::ZERO, sx: 1.0, sy: 1.0, s };
-    for k in 0..4 {
-        let y = r.top() + r.height() * (0.18 + k as f32 * 0.22);
-        staff(p, Pos2::new(r.left() + r.width() * 0.08, y), r.width() * 0.84, 5, 3.6 * s, staff_col(ink.light), 0.7, true);
-        layout_voice(p, &mm, (r.left() + r.width() * 0.18), y, 3.6, ["RU", "EN", "AUTO", "EN"][k], k == 0);
+    let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+    let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
+    let c = r.center();
+    for k in 0..9 {
+        p.circle_stroke(c, (14.0 + k as f32 * 12.0) * s, Stroke::new(0.7, alpha(silver, 130 - k as u8 * 10)));
+    }
+    gyre(p, c, 40.0 * s, "RU", true, mag, silver, ink.light);
+    pole(p, c, 6.0 * s, mag, true, ink.light);
+    for (i, (dx, dy, lay)) in [(0.62f32, -0.55f32, "EN"), (-0.6, 0.5, "AUTO"), (0.55, 0.62, "RU")].iter().enumerate() {
+        let q = Pos2::new(c.x + dx * r.width() * 0.42, c.y + dy * r.height() * 0.4);
+        gyre(p, q, 16.0 * s, lay, i == 0, mag, silver, ink.light);
     }
 }
 
@@ -1267,7 +1289,7 @@ impl crate::gui::App {
                 }
                 save = true;
             }
-            let state = if on { "звучит" } else { "tacet" };
+            let state = if on { "поле включено" } else { "поле погашено" };
             annotation(ui, Pos2::new(c.x + m.r(26.0), c.y), Side::R, &format!("{lab} · {state}"), sz, m.r(10.0), ink.pale, ink);
         }
 
@@ -1278,12 +1300,13 @@ impl crate::gui::App {
             let c = m.p(*x, conf_y);
             let on = self.cfg.boldness == *b;
             let col = if on { PING } else { mix(Color32::from_rgb(176, 190, 152), PING, 0.4) };
-            let mark = ["p", "mf", "f"][i];
-            let dcol = if on { BRASS } else { mix(DUST, ink.note, 0.5) };
-            text(ui.painter(), c, Align2::CENTER_CENTER, mark, serif(if on { m.r(24.0) } else { m.r(17.0) }), dcol, ink);
-            if on {
-                el(ui.painter(), c, m.r(19.0), m.r(15.0), None, Some((mix(BRASS, ink.note, 0.35), 0.9)));
+            let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+            let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
+            let dcol = if on { mag } else { alpha(silver, 170) };
+            for k in 0..=i {
+                p.circle_stroke(c, m.r(8.0 + k as f32 * 6.0), Stroke::new(if on { 1.5 } else { 0.8 }, dcol));
             }
+            pole(&p, c, m.r(4.0), dcol, on, ink.light);
             label(ui, Pos2::new(c.x, c.y + m.r(27.0)), Align2::CENTER_CENTER, lab, small, if on { ink.pale } else { ink.note }, ink);
             let resp = hit(ui, c, m.r(*r).max(14.0) * 1.3, &format!("sconf{i}"));
             if resp.clicked() {
@@ -1310,7 +1333,7 @@ impl crate::gui::App {
         let kx = 520.0;
         let kpts = map_pts(m, path_wob(kx, 120.0, kx, 420.0, 91, 8.0, 24));
         track(&p, &kpts, mix(PING, Color32::from_rgb(78, 122, 116), 0.35), 1.1, true, s);
-        label(ui, m.p(kx + 30.0, 118.0), Align2::LEFT_CENTER, "клавиши · партия исполнения", sz, ink.pale, ink);
+        label(ui, m.p(kx + 30.0, 118.0), Align2::LEFT_CENTER, "клавиши · линии поля", sz, ink.pale, ink);
         let slots = [
             (165.0, "конвертация (последнее слово)", HotkeySlot::Convert),
             (230.0, "отмена исправления", HotkeySlot::Undo),
@@ -1362,7 +1385,7 @@ impl crate::gui::App {
 
         let eb = Rect::from_min_max(m.p(760.0, 140.0), m.p(930.0, 400.0));
         echogram_box(&p, eb, ink, s);
-        label(ui, Pos2::new(eb.center().x, eb.top() - m.r(12.0)), Align2::CENTER_CENTER, "партитура сеанса", small, ink.note, ink);
+        label(ui, Pos2::new(eb.center().x, eb.top() - m.r(12.0)), Align2::CENTER_CENTER, "поле сеанса", small, ink.note, ink);
         let n_corr = self.v5.corrections.iter().filter(|c| !c.undone).count();
         let stats = [
             (n_corr, "исправлений за сеанс"),
@@ -1475,8 +1498,8 @@ impl crate::gui::App {
         let p = ui.painter().clone();
         let s = m.s;
         let exists = self.vault.path.exists();
-        let r = Rect::from_min_max(m.p(60.0, 110.0), m.p(900.0, 540.0));
-        plate_box(&p, r, ink, mix(Color32::from_rgb(176, 190, 152), PING, 0.3), m.r(8.0));
+        let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+        let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
         if !exists {
             label(ui, m.p(480.0, 160.0), Align2::CENTER_CENTER, "сейф ещё не создан · задайте мастер-пароль", m.r(14.0).max(12.0), ink.pale, ink);
             label(ui, m.p(480.0, 184.0), Align2::CENTER_CENTER, "мастер-пароль нельзя восстановить · сначала запишите ключ восстановления", m.r(11.0).max(9.5), ink.note, ink);
@@ -1485,7 +1508,7 @@ impl crate::gui::App {
             let f2 = Rect::from_min_max(m.p(280.0, 290.0), m.p(680.0, 316.0));
             text_field(ui, f2, &mut self.vault.pw2, "повтор", ink, true);
             bloom(&p, m.p(660.0, 420.0), m.r(12.0), PING, true, ink.light);
-            if link_label(ui, m.p(710.0, 420.0), "создать · новая партитура", m.r(13.0).max(11.0), false, ink, "vcreate")
+            if link_label(ui, m.p(710.0, 420.0), "создать · новое поле", m.r(13.0).max(11.0), false, ink, "vcreate")
                 || ui.input(|i| i.key_pressed(egui::Key::Enter))
             {
                 self.submit_vault_lock_form();
@@ -1496,24 +1519,35 @@ impl crate::gui::App {
             return;
         }
         let use_pin = self.vault.pin_ready() && !self.v5.master_unlock;
-        label(ui, m.p(480.0, 140.0), Align2::CENTER_CENTER, "такт · четыре доли", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
-        let axis_y = 290.0;
-        staff(&p, m.p(150.0, axis_y), 660.0 * m.sx, 5, 8.0 * m.sy, staff_col(ink.light), 0.95, true);
-        p.line_segment([m.p(790.0, axis_y - 20.0), m.p(790.0, axis_y + 20.0)], Stroke::new(1.6, mix(COPPER, BRASS, 0.4)));
+        label(ui, m.p(480.0, 104.0), Align2::CENTER_CENTER, "сейф заперт · PIN как четыре эха на одном пеленге", m.r(11.0).max(9.5), mix(ink.note, silver, 0.2), ink);
+        let hub = m.p(400.0, 330.0);
+        for k in 0..7 {
+            p.circle_stroke(hub, m.r(22.0 + k as f32 * 24.0), Stroke::new(0.7, alpha(silver, 110 - k as u8 * 10)));
+        }
+        gyre(&p, hub, m.r(40.0), "RU", true, mag, silver, ink.light);
+        pole(&p, hub, m.r(6.0), silver, false, ink.light);
+        let dir = Vec2::new(0.7071, -0.7071);
+        p.line_segment([hub, hub + dir * m.r(250.0)], Stroke::new(0.8, alpha(silver, 150)));
         let len = if use_pin { self.vault.pin_draft.chars().count() } else { self.vault.pw1.chars().count() };
         let cols = [RU, EN, PING, mix(RU, EN, 0.5)];
         let kinds = [Kind::Ru, Kind::En, Kind::Auto, Kind::Auto];
         for i in 0..4 {
-            let sx = 230.0 + i as f32 * 166.0;
-            let c = m.p(sx, axis_y);
+            let d = 70.0 + i as f32 * 58.0;
+            let c = hub + dir * m.r(d);
             let on = i < len || (!use_pin && len > 4 && i == 3);
-            let nc = m.p(sx, axis_y + (i as f32 - 1.5) * 4.0);
-            stemmed(&p, nc, i % 2 == 0, on, if on { cols[i] } else { mix(DUST, ink.note, 0.4) }, 26.0 * s, 6.2 * s);
-            label(ui, m.p(sx, axis_y - 48.0), Align2::CENTER_CENTER, &format!("доля {}", i + 1), m.r(11.0).max(9.5), ink.note, ink);
-            p.line_segment([m.p(sx, axis_y - 32.0), m.p(sx, axis_y - 20.0)], Stroke::new(0.7, ink.note));
+            let er = m.r(if on { 9.0 } else { 7.0 });
+            let ecol = if on { mag } else { alpha(silver, 190) };
+            p.circle_filled(c, er * 1.8, alpha(ecol, 36));
+            p.circle_stroke(c, er, Stroke::new(1.3, ecol));
+            p.circle_filled(c, er * 0.38, ecol);
+            if on {
+                p.circle_stroke(c, m.r(16.0), Stroke::new(0.9, alpha(mag, 170)));
+            }
+            label(ui, c + Vec2::new(m.r(20.0), m.r(14.0)), Align2::LEFT_CENTER, &format!("эхо {}", i + 1), m.r(11.0).max(9.5), ink.note, ink);
         }
-        let fr = Rect::from_min_max(m.p(330.0, 350.0), m.p(630.0, 376.0));
-        let hint = if use_pin { "PIN · последовательность долей" } else { "мастер-пароль" };
+        let _ = (cols, kinds);
+        let fr = Rect::from_min_max(m.p(330.0, 470.0), m.p(630.0, 496.0));
+        let hint = if use_pin { "PIN · последовательность эхо" } else { "мастер-пароль" };
         let fresp = if use_pin {
             text_field(ui, fr, &mut self.vault.pin_draft, hint, ink, true)
         } else {
@@ -1524,9 +1558,9 @@ impl crate::gui::App {
             self.v5.search_focus = false;
         }
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let mouth = m.p(760.0, 470.0);
-        fermata(&p, mouth, BRASS, 10.0 * s);
-        let open = link_label(ui, m.p(660.0, 470.0), "открыть · играть", m.r(13.0).max(11.0), false, ink, "vopen");
+        let mouth = m.p(760.0, 400.0);
+        pole(&p, mouth, m.r(9.0), mag, false, ink.light);
+        let open = link_label(ui, m.p(760.0, 430.0), "открыть · ответный пинг", m.r(12.5).max(10.5), false, ink, "vopen");
         if open || enter {
             if use_pin {
                 let pin = self.vault.pin_draft.clone();
@@ -1536,15 +1570,15 @@ impl crate::gui::App {
                 self.submit_vault_lock_form();
             }
         }
-        let wd = m.p(200.0, 470.0);
-        qrest(&p, wd, mix(DUST, ink.note, 0.4), 12.0 * s);
-        if link_label(ui, m.p(270.0, 470.0), "отмена · tacet", m.r(13.0).max(11.0), false, ink, "vcancel") {
+        let wd = m.p(400.0, 575.0);
+        pole(&p, wd, m.r(6.0), silver, false, ink.light);
+        if link_label(ui, m.p(470.0, 575.0), "отмена · отвести присутствие", m.r(12.5).max(10.5), false, ink, "vcancel") {
             self.vault.pin_draft.clear();
             self.vault.pw1.clear();
         }
-        let rec = m.p(780.0, 160.0);
-        coda(&p, rec, 9.0 * s, BRASS);
-        if link_label(ui, m.p(780.0, 205.0), "ключ восстановления", m.r(11.0).max(9.5), false, ink, "vrec") {
+        let rec = m.p(230.0, 150.0);
+        pole(&p, rec, m.r(6.0), silver, false, ink.light);
+        if link_label(ui, m.p(300.0, 150.0), "ключ восстановления", m.r(11.0).max(9.5), false, ink, "vrec") {
             self.v5.vault_pane = super::VaultPane::RecoverUnlock;
         }
         if self.vault.pin_ready() {
@@ -1557,7 +1591,7 @@ impl crate::gui::App {
         if !self.vault.msg.is_empty() {
             label(ui, m.p(480.0, 510.0), Align2::CENTER_CENTER, &self.vault.msg.clone(), m.r(12.0), Color32::from_rgb(230, 120, 90), ink);
         }
-        label(ui, m.p(480.0, 575.0), Align2::CENTER_CENTER, "последовательность долей = ключ  ·  нет ряда клеток, нет кнопок", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
+        label(ui, m.p(480.0, 575.0), Align2::CENTER_CENTER, "последовательность эхо = ключ  ·  нет ряда клеток, нет кнопок", m.r(11.0).max(9.5), mix(ink.note, PING, 0.2), ink);
     }
 
     fn field_vault_open(&mut self, ui: &mut egui::Ui, m: &Map, ink: Ink) {
@@ -1578,13 +1612,19 @@ impl crate::gui::App {
         if sel >= entries.len() {
             sel = 0;
         }
-        brace(&p, m.p(80.0, 0.0).x, m.p(0.0, 130.0).y, m.p(0.0, 530.0).y, 16.0 * s, mix(COPPER, BRASS, 0.5));
-        let cc = m.p(220.0, 290.0);
-        staff(&p, Pos2::new(cc.x - 70.0 * s, cc.y), 150.0 * s, 5, 11.0 * s, staff_col(ink.light), 1.05, true);
-        for dy in [-22.0f32, -11.0, 0.0, 11.0, 22.0] {
-            nhead(&p, Pos2::new(cc.x, cc.y + dy * s), 6.5 * s, true, BRASS);
+        let mag = if ink.light { Color32::from_rgb(214, 20, 110) } else { MAGENTA };
+        let silver = if ink.light { Color32::from_rgb(70, 84, 116) } else { SILVER };
+        let cc = m.p(250.0, 290.0);
+        for k in 0..6 {
+            p.circle_stroke(cc, m.r(50.0 + k as f32 * 22.0), Stroke::new(0.8, alpha(silver, 140 - k as u8 * 15)));
         }
-        fermata(&p, Pos2::new(cc.x, cc.y - 50.0 * s), BRASS, 11.0 * s);
+        gyre(&p, cc, m.r(46.0), "RU", true, mag, silver, ink.light);
+        pole(&p, cc, m.r(7.0), silver, false, ink.light);
+        for k in 0..8 {
+            let a = k as f32 / 8.0 * std::f32::consts::TAU;
+            let q = Pos2::new(cc.x + m.r(150.0) * a.cos(), cc.y + m.r(130.0) * a.sin());
+            p.circle_stroke(q, m.r(16.0 + (k % 3) as f32 * 5.0), Stroke::new(0.9, alpha(mag, 150)));
+        }
         if let Some((e, lab, user)) = entries.get(sel) {
             let details_x = m.p(530.0, 0.0).x;
             let mut y = 200.0;

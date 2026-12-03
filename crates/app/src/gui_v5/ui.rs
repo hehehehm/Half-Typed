@@ -84,6 +84,14 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
+        if let Some(t) = self.sonar_shell(ctx, focus, pal) {
+            if t == Tab::Vault {
+                self.v5.vault_pane = VaultPane::Main;
+            }
+            self.go(t);
+        }
+        return;
+        #[allow(unreachable_code)]
         egui::TopBottomPanel::bottom("dock")
             .exact_height(56.0)
             .show_separator_line(false)
@@ -713,7 +721,7 @@ impl App {
         });
     }
 
-    fn vault_v5(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
+    pub(super) fn vault_v5(&mut self, ui: &mut egui::Ui, pal: Palette, focus: &Focus) {
         match self.v5.vault_pane {
             VaultPane::Main => self.vault_main_v5(ui, pal, focus),
             VaultPane::Copies => self.vault_copies(ui, pal),

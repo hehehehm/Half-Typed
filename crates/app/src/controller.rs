@@ -43,6 +43,10 @@ pub struct Controller {
     last_correction: Option<(String, String)>,
     reapply: Option<(Option<String>, Lang)>,
     request_stamp: Option<SystemTime>,
+    window: isize,
+    window_changed: bool,
+    enforce: Option<Lang>,
+    enforce_since: Option<Instant>,
 }
 
 impl Controller {
@@ -72,6 +76,19 @@ impl Controller {
             last_correction: None,
             reapply: None,
             request_stamp,
+            window: 0,
+            window_changed: false,
+            enforce: None,
+            enforce_since: None,
+        }
+    }
+
+    pub fn set_window(&mut self, window: isize) {
+        if window != 0 && window != self.window {
+            if self.window != 0 {
+                self.window_changed = true;
+            }
+            self.window = window;
         }
     }
 
@@ -258,7 +275,13 @@ impl Controller {
         self.poll_request();
         let mut out = Vec::new();
         let own_now = app.is_some_and(|a| is_own_app(a));
-        let app_changed = !own_now && app != self.app.as_deref();
+        let window_changed = std::mem::take(&mut self.window_changed) && !own_now;
+        let same_exe = match (app, self.app.as_deref()) {
+            (Some(a), Some(b)) => exe_name(a) == exe_name(b),
+            (None, None) => true,
+            _ => false,
+        };
+        let app_changed = !own_now && (!same_exe || (window_changed && app.is_some()));
         let mut forced: Option<Lang> = None;
         if let Some((target, want)) = self.reapply.clone() {
             let effective = if own_now || app.is_none() { self.app.as_deref() } else { app };
@@ -320,6 +343,8 @@ impl Controller {
                 if let Some(want) = forced.or_else(|| self.config.layout_for(a)) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
+                    self.enforce = Some(want);
+                    self.enforce_since = Some(Instant::now());
                     if layout != Some(want) {
                         self.apply_want = Some(want);
                         self.apply_since = Some(Instant::now());
@@ -344,6 +369,8 @@ impl Controller {
                 self.layout = layout;
             } else if self.apply_since.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
                 out.push(Command::SwitchLayout(want));
+            } else if self.enforce == Some(want) && !self.hands_off && self.enforce_since.is_some_and(|t| t.elapsed() < Duration::from_millis(4000)) {
+                out.push(Command::SwitchLayout(want));
             } else {
                 self.apply_want = None;
                 self.apply_since = None;
@@ -355,6 +382,15 @@ impl Controller {
                 self.self_switch = None;
                 self.apply_since = None;
                 self.layout = layout;
+            }
+        } else if let Some(want) = self.enforce.filter(|_| !self.hands_off && self.enforce_since.is_some_and(|t| t.elapsed() < Duration::from_millis(4000))) {
+            if layout != Some(want) {
+                self.apply_want = Some(want);
+                self.apply_since = Some(Instant::now());
+                self.self_switch = Some(want);
+                out.push(Command::SwitchLayout(want));
+            } else {
+                self.enforce = None;
             }
         } else if layout != self.layout {
             if let Some(l) = layout {
@@ -548,5 +584,55 @@ mod reapply_tests {
         let tg = c.tick(Some("telegram.exe"), Some(Lang::Ru));
         assert!(tg.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::En))));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+
+    fn switches(cmds: &[Command]) -> Vec<Lang> {
+        cmds.iter().filter_map(|c| match c {
+            Command::SwitchLayout(l) => Some(*l),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn saved_layout_is_restored_on_every_activation() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        assert!(switches(&c.tick(Some("appa.exe"), Some(Lang::En))).is_empty());
+        c.set_window(2);
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))), vec![Lang::Ru]);
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::Ru))), vec![]);
+        c.set_window(3);
+        c.tick(Some("telegram.exe"), Some(Lang::Ru));
+        c.set_window(4);
+        c.tick(Some("firefox.exe"), Some(Lang::En));
+        c.set_window(2);
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))), vec![Lang::Ru]);
+    }
+
+    #[test]
+    fn saved_layout_is_retried_when_windows_ignores_first_request() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appa.exe"), Some(Lang::En));
+        c.set_window(2);
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        let mut retried = false;
+        for _ in 0..5 {
+            if switches(&c.tick(Some("appb.exe"), Some(Lang::En))).contains(&Lang::Ru) {
+                retried = true;
+            }
+        }
+        assert!(retried);
+        c.hands_off = true;
+        assert!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))).is_empty());
     }
 }

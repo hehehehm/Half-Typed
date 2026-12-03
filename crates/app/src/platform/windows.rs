@@ -152,6 +152,10 @@ fn target_window() -> HWND {
         if usable_window(hwnd, false) {
             return hwnd;
         }
+        let fg = GetAncestor(GetForegroundWindow(), GA_ROOT);
+        if usable_window(fg, false) {
+            return fg;
+        }
         let mut next = if hwnd.is_null() {
             GetTopWindow(ptr::null_mut())
         } else {
@@ -686,6 +690,9 @@ fn tick() {
     let cmds = STATE.with(|s| {
         let mut g = s.borrow_mut();
         let Some(st) = g.as_mut() else { return vec![] };
+        if !own && app.is_some() {
+            st.ctl.set_window(hwnd as isize);
+        }
         let mut cmds = st.ctl.tick(app.as_deref(), lang);
         if st.pending.iter().any(|c| matches!(c, Command::Replace(_))) {
             cmds.retain(|c| !matches!(c, Command::SwitchLayout(_)));

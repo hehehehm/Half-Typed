@@ -33,6 +33,7 @@ pub struct Controller {
     apply_since: Option<Instant>,
     self_switch: Option<Lang>,
     hands_off: bool,
+    hands_off_since: Option<Instant>,
     own_focus: bool,
     layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
@@ -66,6 +67,7 @@ impl Controller {
             apply_since: None,
             self_switch: None,
             hands_off: false,
+            hands_off_since: None,
             own_focus: false,
             layout_hold: None,
             replacement_pending: false,
@@ -262,6 +264,7 @@ impl Controller {
 
     pub fn user_switched_layout(&mut self) {
         self.hands_off = true;
+        self.hands_off_since = Some(Instant::now());
         self.apply_want = None;
         self.apply_since = None;
         self.self_switch = None;
@@ -281,7 +284,7 @@ impl Controller {
             (None, None) => true,
             _ => false,
         };
-        let app_changed = !own_now && (!same_exe || (window_changed && app.is_some()));
+        let app_changed = !own_now && app.is_some() && (!same_exe || window_changed);
         let mut forced: Option<Lang> = None;
         if let Some((target, want)) = self.reapply.clone() {
             let effective = if own_now || app.is_none() { self.app.as_deref() } else { app };
@@ -431,13 +434,22 @@ impl Controller {
             self.engine.reset();
             return vec![];
         }
+        if self.hands_off && self.hands_off_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) {
+            self.hands_off = false;
+        }
         if self.hands_off && matches!(input, Input::Key { .. }) {
             self.engine.reset();
+            if matches!(input, Input::Key { key: Key::Boundary(_), .. }) || matches!(input, Input::Key { key: Key::Char(c), .. } if c.is_whitespace()) {
+                self.hands_off = false;
+            }
             return vec![];
         }
         if self.config.paused && matches!(input, Input::Key { .. }) {
             self.engine.reset();
             return vec![];
+        }
+        if let (Some(l), None, None) = (self.layout, self.self_switch, self.apply_want) {
+            self.engine.note_layout(l);
         }
         let rep = match input {
             Input::Key { key, modifiers } => self.engine.feed(key, modifiers),
@@ -634,5 +646,41 @@ mod activation_tests {
         assert!(retried);
         c.hands_off = true;
         assert!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))).is_empty());
+    }
+
+    #[test]
+    fn hands_off_clears_after_next_word() {
+        let mut c = Controller::new(Config::default(), None);
+        c.tick(Some("appa.exe"), Some(Lang::En));
+        c.user_switched_layout();
+        assert!(c.hands_off);
+        c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
+        assert!(c.hands_off);
+        c.on_input(Input::Key { key: Key::Char(' '), modifiers: false });
+        assert!(!c.hands_off);
+    }
+
+    #[test]
+    fn hands_off_expires() {
+        let mut c = Controller::new(Config::default(), None);
+        c.tick(Some("appa.exe"), Some(Lang::En));
+        c.user_switched_layout();
+        c.hands_off_since = Some(Instant::now() - Duration::from_secs(5));
+        c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
+        assert!(!c.hands_off);
+    }
+
+    #[test]
+    fn unknown_foreground_keeps_preferred_lang() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
+        c.tick(None, None);
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
+        c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
     }
 }

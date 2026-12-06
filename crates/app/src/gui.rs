@@ -95,6 +95,8 @@ struct App {
     admin_ensured: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     daemon_admin: (Option<bool>, bool, Option<Instant>),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    admin_probe: AdminProbe,
     catalog: crate::app_catalog::AppCatalog,
     suggest_open: bool,
     suggest_sel: usize,
@@ -105,6 +107,7 @@ struct App {
 }
 
 type AdminJobResult = Arc<Mutex<Option<Result<(), String>>>>;
+type AdminProbe = Arc<Mutex<(Option<(bool, Option<bool>, bool)>, Option<Instant>, bool)>>;
 
 #[derive(PartialEq, Clone, Copy)]
 #[repr(u8)]
@@ -994,6 +997,34 @@ impl App {
     }
 
     #[cfg(windows)]
+    fn invalidate_admin(&mut self) {
+        if let Ok(mut g) = self.admin_probe.lock() {
+            g.1 = None;
+        }
+    }
+
+    #[cfg(windows)]
+    fn admin_status(&mut self, ctx: &egui::Context) -> Option<(bool, Option<bool>, bool)> {
+        use crate::platform::win_admin;
+        let mut g = self.admin_probe.lock().ok()?;
+        let stale = g.1.map_or(true, |t| t.elapsed() > Duration::from_secs(5));
+        if stale && !g.2 {
+            g.2 = true;
+            let slot = self.admin_probe.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let here = win_admin::task_points_here();
+                let elevated = win_admin::other_instance_elevated();
+                if let Ok(mut g) = slot.lock() {
+                    *g = (Some((here, elevated, here)), Some(Instant::now()), false);
+                }
+                ctx.request_repaint();
+            });
+        }
+        g.0
+    }
+
+    #[cfg(windows)]
     fn admin_section(&mut self, ui: &mut egui::Ui, v5p: Option<v5::Palette>) {
         use crate::platform::win_admin;
         let accent = if v5p.is_some() { v5::V5_ACC } else { Tab::Settings.color() };
@@ -1001,6 +1032,7 @@ impl App {
         if let Some((on, result)) = done {
             self.admin_job = None;
             self.daemon_admin = (None, true, None);
+            self.invalidate_admin();
             match result {
                 Ok(()) => {
                     self.cfg.run_as_admin = on;
@@ -1015,7 +1047,8 @@ impl App {
             }
         }
         let busy = self.admin_job.is_some();
-        let real = win_admin::task_exists() && win_admin::task_points_here();
+        let status = self.admin_status(ui.ctx());
+        let real = status.map_or(self.cfg.run_as_admin, |s| s.0);
         let mut want = if busy { self.cfg.run_as_admin } else { real };
         let toggled = ui
             .add_enabled_ui(!busy, |ui| match v5p {
@@ -1043,9 +1076,8 @@ impl App {
             self.admin_job = Some((want, result));
         }
         if self.cfg.run_as_admin && !busy {
-            let stale = self.daemon_admin.2.map_or(true, |t| t.elapsed() > Duration::from_secs(5));
-            if stale {
-                self.daemon_admin = (win_admin::other_instance_elevated(), win_admin::task_points_here(), Some(Instant::now()));
+            if let Some((_, elevated, here)) = status {
+                self.daemon_admin = (elevated, here, Some(Instant::now()));
             }
             if !self.daemon_admin.1 {
                 let mut refresh = false;
@@ -1086,6 +1118,7 @@ impl App {
                         self.status = format!("Ошибка: {e}");
                     }
                     self.daemon_admin = (None, true, None);
+                    self.invalidate_admin();
                 }
             }
         }
@@ -1906,6 +1939,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
         admin_job: None,
         admin_ensured: false,
         daemon_admin: (None, true, None),
+        admin_probe: Arc::new(Mutex::new((None, None, false))),
         catalog: crate::app_catalog::AppCatalog::new(),
         suggest_open: false,
         suggest_sel: 0,

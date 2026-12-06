@@ -125,6 +125,7 @@ pub struct Engine {
     learned: Vec<Learned>,
     nudge: Option<Lang>,
     tainted: bool,
+    prior: Vec<Done>,
 }
 
 fn script(c: char) -> Option<Lang> {
@@ -151,6 +152,33 @@ fn read(s: Stroke, l: Lang) -> char {
 
 fn reading(keys: &[Stroke], l: Lang) -> String {
     keys.iter().map(|&s| read(s, l)).collect()
+}
+
+fn capable(s: Stroke) -> bool {
+    !s.c.is_alphabetic() && !s.c.is_ascii_digit() && (read(s, Lang::En).is_alphabetic() || read(s, Lang::Ru).is_alphabetic())
+}
+
+fn edges(keys: &[Stroke]) -> (usize, usize) {
+    let lead = keys.iter().take_while(|&&s| capable(s)).count();
+    if lead == keys.len() {
+        return (lead, 0);
+    }
+    let trail = keys.iter().rev().take_while(|&&s| capable(s)).count();
+    (lead, trail)
+}
+
+fn mixed(keys: &[Stroke]) -> bool {
+    keys.iter().any(|s| layout::is_latin_letter(s.c)) && keys.iter().any(|s| layout::is_cyrillic_letter(s.c))
+}
+
+fn typed_script(keys: &[Stroke]) -> Option<Lang> {
+    if keys.iter().any(|s| layout::is_latin_letter(s.c)) {
+        Some(Lang::En)
+    } else if keys.iter().any(|s| layout::is_cyrillic_letter(s.c)) {
+        Some(Lang::Ru)
+    } else {
+        None
+    }
 }
 
 fn is_joiner(c: char) -> bool {
@@ -230,6 +258,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.clear_word();
         self.last = None;
+        self.prior.clear();
         self.nudge = None;
         self.run.clear();
     }
@@ -247,6 +276,12 @@ impl Engine {
         self.switched = None;
         self.word_main = None;
         self.tainted = false;
+    }
+
+    pub fn note_layout(&mut self, l: Lang) {
+        if self.keys.is_empty() {
+            self.os = Some(l);
+        }
     }
 
     pub fn take_layout_nudge(&mut self) -> Option<Lang> {
@@ -283,7 +318,7 @@ impl Engine {
         if s.c.is_whitespace() || s.c.is_control() {
             return false;
         }
-        if s.c.is_alphabetic() || s.c.is_ascii_digit() || read(s, main).is_alphabetic() {
+        if s.c.is_alphabetic() || s.c.is_ascii_digit() || read(s, main).is_alphabetic() || capable(s) {
             return true;
         }
         if self.switched.is_some_and(|b| read(s, b).is_alphabetic()) {
@@ -320,29 +355,45 @@ impl Engine {
         }
     }
 
-    fn restore(&mut self) -> Option<(Replacement, String, bool)> {
-        let last = self.last.as_mut()?;
-        let fix = last.fix.take()?;
-        let rest: String = last.boundary.chars().skip(1).collect();
-        let boundary = format!("{}{rest}", fix.typed_boundary);
-        let rep = Replacement {
-            delete: last.word.chars().count() + last.boundary.chars().count(),
-            insert: format!("{}{boundary}", fix.typed),
-            target: fix.back,
-        };
-        last.word = fix.typed.clone();
-        last.boundary = boundary;
-        last.fresh = false;
-        self.os = Some(fix.back);
-        Some((rep, fix.typed, fix.typo))
+    fn restore(&mut self) -> Option<(Replacement, Vec<(String, bool)>)> {
+        let last = self.last.as_ref()?;
+        let back = last.fix.as_ref().or_else(|| self.prior.iter().rev().find_map(|d| d.fix.as_ref())).map(|f| f.back)?;
+        let mut delete = 0;
+        let mut insert = String::new();
+        let mut undone = Vec::new();
+        let n = self.prior.len();
+        for i in 0..=n {
+            let d = if i < n { &mut self.prior[i] } else { self.last.as_mut()? };
+            delete += d.word.chars().count() + d.boundary.chars().count();
+            match d.fix.take() {
+                Some(fix) => {
+                    let rest: String = d.boundary.chars().skip(1).collect();
+                    let boundary = format!("{}{rest}", fix.typed_boundary);
+                    insert.push_str(&fix.typed);
+                    insert.push_str(&boundary);
+                    d.word = fix.typed.clone();
+                    d.boundary = boundary;
+                    undone.push((fix.typed, fix.typo));
+                }
+                None => {
+                    insert.push_str(&d.word);
+                    insert.push_str(&d.boundary);
+                }
+            }
+            d.fresh = false;
+        }
+        self.os = Some(back);
+        Some((Replacement { delete, insert, target: back }, undone))
     }
 
     pub fn undo_last(&mut self, _current_layout: Lang) -> Option<Replacement> {
         if !self.keys.is_empty() {
             return None;
         }
-        let (rep, typed, _) = self.restore()?;
-        self.remember(&typed);
+        let (rep, undone) = self.restore()?;
+        for (typed, _) in undone {
+            self.remember(&typed);
+        }
         Some(rep)
     }
 
@@ -415,8 +466,10 @@ impl Engine {
             l.fresh && l.fix.is_some() && l.boundary.chars().count() == 1 && !l.boundary.contains(['\n', '\t', '\r'])
         });
         if fresh && self.options.undo_on_backspace {
-            let (rep, typed, typo) = self.restore()?;
-            self.count_undo(&typed, typo);
+            let (rep, undone) = self.restore()?;
+            for (typed, typo) in undone {
+                self.count_undo(&typed, typo);
+            }
             return Some(rep);
         }
         self.run.pop();
@@ -435,8 +488,12 @@ impl Engine {
                     self.shown.push(c);
                 }
                 self.word_main = self.keys.first().map(|s| s.t);
-                self.live = Live::Dead;
-                self.tainted = true;
+                self.tainted = false;
+                let main = self.main_for(self.word_main.unwrap_or(Lang::En));
+                let users = &self.options.user_words;
+                let open = [main, main.other()].into_iter().any(|l| alive(lexicon::get(l), users, &lexicon::normalize(&reading(&self.keys, l))));
+                self.live = if open { Live::Wait } else { Live::Dead };
+                self.last = self.prior.pop();
             }
         }
         None
@@ -464,7 +521,7 @@ impl Engine {
         }
         self.keys.push(s);
         if let Some(b) = self.switched {
-            let rc = read(s, b);
+            let rc = if capable(s) { c } else { read(s, b) };
             self.shown.push(rc);
             if rc != c {
                 self.os = Some(b);
@@ -491,6 +548,14 @@ impl Engine {
         let rm = lexicon::normalize(&reading(&self.keys, main));
         if alive(lexicon::get(main), &self.options.user_words, &rm) {
             return None;
+        }
+        let (lead, trail) = edges(&self.keys);
+        if lead + trail > 0 && lead < self.keys.len() {
+            let core = &self.keys[lead..self.keys.len() - trail];
+            let rc = lexicon::normalize(&reading(core, main));
+            if alive(lexicon::get(main), &self.options.user_words, &rc) {
+                return None;
+            }
         }
         let rb_cased = reading(&self.keys, back);
         let rb = lexicon::normalize(&rb_cased);
@@ -548,7 +613,7 @@ impl Engine {
         }
         let lm = lexicon::get(main);
         let lb = lexicon::get(back);
-        let letters = rm.chars().filter(|c| c.is_alphabetic()).count();
+        let letters = rm.chars().filter(|c| c.is_alphabetic()).count().max(rb.chars().filter(|c| c.is_alphabetic()).count());
         let hyphen = rm.contains('-');
         if !hyphen && letters <= lexicon::SHORT_MAX {
             if lm.is_short(&rm) {
@@ -564,11 +629,13 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) {
+            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) {
+                let script = typed_script(core);
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
                     None => vec![main, back],
                 };
+                let langs: Vec<Lang> = langs.into_iter().filter(|&l| Some(l) == script || letters >= 4).collect();
                 let mut found: Option<(u32, String, Lang)> = None;
                 for l in langs {
                     let w = if l == main { &rm } else { &rb };
@@ -588,6 +655,45 @@ impl Engine {
             return pick(&rb_cased, back, LAYOUT_SWITCH);
         }
         None
+    }
+
+    fn judge(&self, keys: &[Stroke], shown: &str, main: Lang) -> Option<Verdict> {
+        let (lead, trail) = edges(keys);
+        if lead + trail == 0 {
+            return self.verdict(keys, shown, main, self.switched);
+        }
+        if lead == keys.len() {
+            return None;
+        }
+        let full = self.verdict(keys, shown, main, self.switched);
+        if full.as_ref().is_some_and(|v| matches!(v.reason, USER_WORD | MAIN_WORD | BACKUP_WORD)) {
+            return full;
+        }
+        let chars: Vec<char> = shown.chars().collect();
+        let cuts = [(0, trail), (lead, 0), (lead, trail)];
+        let mut fallback = None;
+        for (i, &(l, t)) in cuts.iter().enumerate() {
+            if (l, t) == (0, 0) || (i < 2 && (l, t) == (lead, trail)) {
+                continue;
+            }
+            let end = keys.len() - t;
+            if l >= end {
+                continue;
+            }
+            let core = &keys[l..end];
+            let core_shown: String = if chars.len() == keys.len() { chars[l..end].iter().collect() } else { reading(core, main) };
+            let Some(v) = self.verdict(core, &core_shown, main, self.switched) else { continue };
+            let head: String = keys[..l].iter().map(|s| s.c).collect();
+            let tail: String = keys[end..].iter().map(|s| s.c).collect();
+            let v = Verdict { text: format!("{head}{}{tail}", v.text), lang: v.lang, reason: v.reason };
+            if matches!(v.reason, USER_WORD | MAIN_WORD | BACKUP_WORD) {
+                return Some(v);
+            }
+            if (l, t) == (lead, trail) {
+                fallback = Some(v);
+            }
+        }
+        fallback.or(full.filter(|v| v.reason == LAYOUT_SWITCH))
     }
 
     fn finish(&mut self, b: char, swallowed: bool) -> Option<Replacement> {
@@ -622,7 +728,7 @@ impl Engine {
         let first = self.keys[0].t;
         let main = self.main_for(first);
         let keys = std::mem::take(&mut self.keys);
-        let v = self.verdict(&keys, &shown, main, self.switched);
+        let v = self.judge(&keys, &shown, main);
         let lang = v.as_ref().map(|v| v.lang).unwrap_or_else(|| layout::detect_script(&shown).unwrap_or(main));
         let text = v.as_ref().map(|v| v.text.clone()).unwrap_or_else(|| shown.clone());
         let reason = v.as_ref().map(|v| v.reason);
@@ -656,6 +762,13 @@ impl Engine {
 
     fn close(&mut self, word: String, boundary: String, fix: Option<Fix>, b: char) {
         self.track_run(&format!("{word}{boundary}"), b);
+        if let Some(prev) = self.last.take() {
+            if prev.boundary.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                self.prior.clear();
+            } else {
+                self.prior.push(prev);
+            }
+        }
         self.last = Some(Done { word, boundary, fix, fresh: true });
         self.clear_word();
     }

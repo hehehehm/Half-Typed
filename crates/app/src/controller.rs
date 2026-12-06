@@ -492,6 +492,16 @@ impl Controller {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn seed(&mut self, left: &str, right: Option<char>) -> bool {
+        if self.own_focus || self.hands_off || self.config.paused || self.active_is_exception() || self.engine.current_len() > 0 {
+            return false;
+        }
+        self.refresh_preferred_lang();
+        self.engine.seed(left, right);
+        self.engine.current_len() > 0
+    }
+
     pub fn replace_succeeded(&mut self, lang: Lang) {
         self.replacement_pending = false;
         self.expected = None;
@@ -682,5 +692,19 @@ mod activation_tests {
         assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
         c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
         assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
+    }
+
+    #[test]
+    fn seed_feeds_engine_only_when_idle() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        assert!(c.seed("напиши прив", None));
+        assert_eq!(c.current_word_len(), 4);
+        assert!(!c.seed("другое", None));
+        c.user_switched_layout();
+        assert!(!c.seed("прив", None));
     }
 }

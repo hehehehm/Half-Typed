@@ -1,9 +1,12 @@
 
 use crate::controller::{Command, Controller, Input};
 use layout_keeper_core::{layout, HotkeyCode, Key, Lang, Replacement};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ptr;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, BOOL, HWND, LPARAM, LRESULT, WPARAM, INVALID_HANDLE_VALUE, POINT, RECT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
@@ -43,6 +46,56 @@ static LAST_HWND: AtomicIsize = AtomicIsize::new(0);
 const LK_MAGIC: usize = 0x4C4B_5045;
 const WM_LK_FLUSH: u32 = WM_APP + 1;
 const WM_LK_SEL_DONE: u32 = WM_APP + 2;
+const WM_LK_SEED: u32 = WM_APP + 3;
+
+static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
+static HOOK_MOD: AtomicIsize = AtomicIsize::new(0);
+static LAST_KB: AtomicU32 = AtomicU32::new(0);
+static LAST_REINSTALL: AtomicU32 = AtomicU32::new(0);
+static KEY_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy)]
+struct Deferred {
+    vk: u32,
+    scan: u32,
+    flags: u32,
+    down: bool,
+}
+
+struct SeedMsg {
+    seq: u64,
+    left: String,
+    right: Option<char>,
+}
+
+const M_SHIFT: u8 = 1;
+const M_CTRL: u8 = 2;
+const M_ALT: u8 = 4;
+const M_WIN: u8 = 8;
+
+fn mod_bit(vk: u32) -> u8 {
+    match vk {
+        0x10 | 0xA0 | 0xA1 => M_SHIFT,
+        0x11 | 0xA2 | 0xA3 => M_CTRL,
+        0x12 | 0xA4 | 0xA5 => M_ALT,
+        0x5B | 0x5C => M_WIN,
+        _ => 0,
+    }
+}
+
+fn live_mods() -> u8 {
+    let mut m = 0;
+    for vk in [0x10u16, 0x11, 0x12, 0x5B, 0x5C] {
+        if unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 } {
+            m |= mod_bit(vk as u32);
+        }
+    }
+    m
+}
+
+fn panic_text(e: &(dyn std::any::Any + Send)) -> String {
+    e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
+}
 
 struct WinKeys {
     hook_thread: u32,
@@ -95,9 +148,16 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static DEFER: RefCell<VecDeque<Deferred>> = const { RefCell::new(VecDeque::new()) };
+    static MODS: Cell<u8> = const { Cell::new(0) };
+    static REPLAY: Cell<bool> = const { Cell::new(false) };
 }
 
 fn key_down(vk: u16) -> bool {
+    let bit = mod_bit(vk as u32);
+    if bit != 0 && REPLAY.with(|r| r.get()) {
+        return MODS.with(|m| m.get()) & bit != 0;
+    }
     unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
 }
 
@@ -524,13 +584,22 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
     if !down || is_modifier(vk) {
         return false;
     }
+    KEY_SEQ.fetch_add(1, Ordering::SeqCst);
     crate::overlay::dismiss();
     if let Some(input) = match_hotkey(st, vk) {
         enqueue(st, input);
         st.word_lang = None;
         return true;
     }
-    if matches!(vk, 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E) && st.ctl.current_word_len() > 0 {
+    if matches!(vk, 0x21..=0x28) {
+        st.word_lang = None;
+        enqueue(st, Input::Key { key: Key::Reset, modifiers: false });
+        if !shortcut_mods() && !key_down(VK_SHIFT) {
+            super::win_secure::request_seed(KEY_SEQ.load(Ordering::SeqCst), vk == 0x23);
+        }
+        return false;
+    }
+    if vk == 0x2E && st.ctl.current_word_len() > 0 {
         enqueue(st, Input::Key { key: Key::Poison, modifiers: false });
         return false;
     }
@@ -579,34 +648,142 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
+        LAST_KB.store(GetTickCount(), Ordering::Relaxed);
         let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
         let injected = kb.flags & LLKHF_INJECTED != 0 || kb.dwExtraInfo == LK_MAGIC;
         let msg = wparam as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         if !injected && (down || up) {
-            let vk = kb.vkCode;
-            let swallow = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if down && !is_modifier(vk) {
-                    let has_pending = STATE.with(|s| {
-                        s.try_borrow().ok().and_then(|g| g.as_ref().map(|st| !st.pending.is_empty())).unwrap_or(false)
-                    });
-                    if has_pending {
-                        flush();
+            let ev = Deferred { vk: kb.vkCode, scan: kb.scanCode, flags: kb.flags, down };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let queued = DEFER.with(|d| !d.borrow().is_empty());
+                let pending = STATE.with(|s| s.try_borrow().ok().and_then(|g| g.as_ref().map(|st| !st.pending.is_empty())).unwrap_or(false));
+                if queued || pending {
+                    if !queued {
+                        MODS.with(|m| m.set(live_mods()));
                     }
+                    DEFER.with(|d| d.borrow_mut().push_back(ev));
+                    PostThreadMessageW(GetCurrentThreadId(), WM_LK_FLUSH, 0, 0);
+                    return true;
                 }
                 STATE.with(|s| match s.try_borrow_mut() {
-                    Ok(mut g) => g.as_mut().map(|st| handle_key(st, vk, down)).unwrap_or(false),
-                    Err(_) => false,
+                    Ok(mut g) => g.as_mut().map(|st| handle_key(st, ev.vk, ev.down)).unwrap_or(false),
+                    Err(_) => {
+                        log::warn!("keyboard event skipped: state busy");
+                        false
+                    }
                 })
-            }))
-            .unwrap_or(false);
-            if swallow {
-                return 1;
+            }));
+            match result {
+                Ok(true) => return 1,
+                Ok(false) => {}
+                Err(e) => log::error!("keyboard hook panicked: {}", panic_text(e.as_ref())),
             }
         }
     }
     CallNextHookEx(ptr::null_mut(), code, wparam, lparam)
+}
+
+fn replay(ev: Deferred) {
+    const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+    const LLKHF_EXTENDED: u32 = 0x0001;
+    let mut flags = if ev.down { 0 } else { KEYEVENTF_KEYUP };
+    if ev.flags & LLKHF_EXTENDED != 0 {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let input = key_input(ev.vk as u16, ev.scan as u16, flags);
+    unsafe {
+        SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn pump() {
+    flush();
+    loop {
+        let Some(ev) = DEFER.with(|d| d.borrow_mut().pop_front()) else { break };
+        let bit = mod_bit(ev.vk);
+        if bit != 0 {
+            MODS.with(|m| m.set(if ev.down { m.get() | bit } else { m.get() & !bit }));
+        }
+        REPLAY.with(|r| r.set(true));
+        let swallow = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            STATE.with(|s| match s.try_borrow_mut() {
+                Ok(mut g) => g.as_mut().map(|st| handle_key(st, ev.vk, ev.down)).unwrap_or(false),
+                Err(_) => false,
+            })
+        }))
+        .unwrap_or_else(|e| {
+            log::error!("deferred key panicked: {}", panic_text(e.as_ref()));
+            false
+        });
+        REPLAY.with(|r| r.set(false));
+        if !swallow {
+            replay(ev);
+        }
+        flush();
+    }
+}
+
+fn watchdog() {
+    unsafe {
+        let now = GetTickCount();
+        if now.wrapping_sub(LAST_KB.load(Ordering::Relaxed)) < 2000 {
+            return;
+        }
+        if now.wrapping_sub(LAST_REINSTALL.load(Ordering::Relaxed)) < 10_000 {
+            return;
+        }
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut info) == 0 || now.wrapping_sub(info.dwTime) > 300 {
+            return;
+        }
+        let typing = (0x30u16..=0x5A).chain([0x20u16, 0x0D, 0x08]).any(|vk| (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0);
+        if !typing {
+            return;
+        }
+        LAST_REINSTALL.store(now, Ordering::Relaxed);
+        install_keyboard_hook();
+        log::warn!("keyboard hook was silent while typing; reinstalled");
+    }
+}
+
+unsafe fn install_keyboard_hook() -> bool {
+    let old = KB_HOOK.swap(0, Ordering::SeqCst);
+    if old != 0 {
+        UnhookWindowsHookEx(old as HHOOK);
+    }
+    let h: HHOOK = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), HOOK_MOD.load(Ordering::SeqCst) as _, 0);
+    KB_HOOK.store(h as isize, Ordering::SeqCst);
+    LAST_KB.store(GetTickCount(), Ordering::Relaxed);
+    !h.is_null()
+}
+
+fn seed_sink(seq: u64, left: String, right: Option<char>) {
+    let tid = DAEMON_THREAD.load(Ordering::SeqCst);
+    let p = Box::into_raw(Box::new(SeedMsg { seq, left, right }));
+    if unsafe { PostThreadMessageW(tid, WM_LK_SEED, 0, p as LPARAM) } == 0 {
+        drop(unsafe { Box::from_raw(p) });
+    }
+}
+
+fn on_seed(lparam: LPARAM) {
+    if lparam == 0 {
+        return;
+    }
+    let msg = unsafe { Box::from_raw(lparam as *mut SeedMsg) };
+    if msg.seq != KEY_SEQ.load(Ordering::SeqCst) || DEFER.with(|d| !d.borrow().is_empty()) {
+        return;
+    }
+    STATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() {
+            if let Some(st) = g.as_mut() {
+                if st.pending.is_empty() && st.ctl.seed(&msg.left, msg.right) {
+                    st.word_lang = None;
+                }
+            }
+        }
+    });
 }
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -622,6 +799,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         st.pending.clear();
                         st.word_lang = None;
                         st.ctl.on_input(Input::Key { key: Key::Reset, modifiers: false });
+                        let seq = KEY_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+                        super::win_secure::request_seed(seq, false);
                     }
                 }
             })
@@ -993,8 +1172,8 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None })
         });
         let hmod = GetModuleHandleW(ptr::null());
-        let kb: HHOOK = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), hmod, 0);
-        if kb.is_null() {
+        HOOK_MOD.store(hmod as isize, Ordering::SeqCst);
+        if !install_keyboard_hook() {
             return Err("SetWindowsHookExW(WH_KEYBOARD_LL) failed".into());
         }
         let ms: HHOOK = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hmod, 0);
@@ -1002,13 +1181,14 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         let ev_fg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, ptr::null_mut(), Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
         let ev_min = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, ptr::null_mut(), Some(win_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
         let ev_focus = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, ptr::null_mut(), Some(focus_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
-        super::win_secure::start();
+        super::win_secure::start(seed_sink);
         log::info!("running on Windows (WH_KEYBOARD_LL)");
         let tray = crate::tray::start_daemon_tray(tray_logo(), on_tray_cmd);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
             match msg.message {
-                WM_LK_FLUSH => flush(),
+                WM_LK_FLUSH => pump(),
+                WM_LK_SEED => on_seed(msg.lParam),
                 WM_LK_SEL_DONE => {
                     let lang = if msg.wParam == 2 { Lang::Ru } else { Lang::En };
                     if switch_layout(lang) {
@@ -1020,7 +1200,8 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                     }
                 }
                 WM_TIMER => {
-                    flush();
+                    pump();
+                    watchdog();
                     tick();
                     if let Some(t) = &tray {
                         STATE.with(|s| {
@@ -1041,7 +1222,10 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 UnhookWinEvent(h);
             }
         }
-        UnhookWindowsHookEx(kb);
+        let kb = KB_HOOK.swap(0, Ordering::SeqCst);
+        if kb != 0 {
+            UnhookWindowsHookEx(kb as HHOOK);
+        }
         if !ms.is_null() {
             UnhookWindowsHookEx(ms);
         }

@@ -125,6 +125,7 @@ pub struct Engine {
     learned: Vec<Learned>,
     nudge: Option<Lang>,
     tainted: bool,
+    stale: bool,
     prior: Vec<Done>,
 }
 
@@ -276,6 +277,7 @@ impl Engine {
         self.switched = None;
         self.word_main = None;
         self.tainted = false;
+        self.stale = false;
     }
 
     pub fn note_layout(&mut self, l: Lang) {
@@ -398,6 +400,9 @@ impl Engine {
     }
 
     pub fn manual_convert(&mut self, current_layout: Lang) -> Option<Replacement> {
+        if self.stale {
+            return None;
+        }
         if !self.keys.is_empty() {
             let text: String = self.shown.iter().collect();
             let from = layout::detect_script(&text).unwrap_or(current_layout);
@@ -426,8 +431,72 @@ impl Engine {
         Some(rep)
     }
 
+    fn reopen_live(&mut self) {
+        let main = self.main_for(self.word_main.unwrap_or(Lang::En));
+        let users = &self.options.user_words;
+        let open = [main, main.other()].into_iter().any(|l| alive(lexicon::get(l), users, &lexicon::normalize(&reading(&self.keys, l))));
+        self.live = if open { Live::Wait } else { Live::Dead };
+    }
+
+    fn push_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let t = self.stroke_lang(c);
+            self.keys.push(Stroke { c, t });
+            self.shown.push(c);
+        }
+        self.word_main = self.keys.first().map(|s| s.t);
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    pub fn go_stale(&mut self) {
+        if self.keys.is_empty() {
+            if let Some(l) = self.last.take() {
+                let boundary_kept = l.boundary.is_empty();
+                let text = l.fix.as_ref().map(|f| f.typed.clone()).unwrap_or_else(|| l.word.clone());
+                if boundary_kept || l.boundary.chars().all(|c| !c.is_whitespace() && !c.is_control()) {
+                    self.push_text(&text);
+                }
+            }
+            self.prior.clear();
+            self.run.clear();
+        }
+        self.nudge = None;
+        if self.keys.is_empty() {
+            return;
+        }
+        self.stale = true;
+        self.tainted = true;
+        self.live = Live::Dead;
+        self.switched = None;
+    }
+
+    pub fn seed(&mut self, left: &str, right: Option<char>) {
+        self.reset();
+        let tail: Vec<char> = left.chars().rev().take_while(|&c| c.is_alphabetic() || c.is_ascii_digit() || is_joiner(c)).collect();
+        let word: String = tail.into_iter().rev().skip_while(|&c| is_joiner(c)).collect();
+        if word.is_empty() {
+            return;
+        }
+        self.push_text(&word);
+        if right.is_some_and(|c| c.is_alphanumeric()) {
+            self.tainted = true;
+            self.live = Live::Dead;
+            return;
+        }
+        self.reopen_live();
+    }
+
     pub fn feed(&mut self, key: Key, modifiers_held: bool) -> Option<Replacement> {
         if modifiers_held {
+            if let Key::Char(c) = key {
+                if matches!(c.to_lowercase().next(), Some('z' | 'y' | 'я' | 'н')) {
+                    self.go_stale();
+                    return None;
+                }
+            }
             self.reset();
             return None;
         }
@@ -489,10 +558,7 @@ impl Engine {
                 }
                 self.word_main = self.keys.first().map(|s| s.t);
                 self.tainted = false;
-                let main = self.main_for(self.word_main.unwrap_or(Lang::En));
-                let users = &self.options.user_words;
-                let open = [main, main.other()].into_iter().any(|l| alive(lexicon::get(l), users, &lexicon::normalize(&reading(&self.keys, l))));
-                self.live = if open { Live::Wait } else { Live::Dead };
+                self.reopen_live();
                 self.last = self.prior.pop();
             }
         }
@@ -623,6 +689,9 @@ impl Engine {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
         } else {
+            if typed_script(core) == Some(back) && letters >= 3 && known(lb, &rb) {
+                return pick(&rb_cased, back, BACKUP_WORD);
+            }
             if known(lm, &rm) {
                 return pick(&rm_cased, main, MAIN_WORD);
             }
@@ -713,7 +782,8 @@ impl Engine {
             return None;
         }
         if self.keys.is_empty() {
-            let main = self.options.preferred_lang.unwrap_or(tb);
+            let joined = self.last.as_ref().filter(|l| !l.boundary.chars().any(|c| c.is_whitespace() || c.is_control())).and_then(|l| layout::detect_script(&l.word));
+            let main = joined.or(self.options.preferred_lang).unwrap_or(tb);
             let out = if plain { b } else { read(bs, main) };
             if let Some(l) = self.last.as_mut() {
                 l.boundary.push(out);
@@ -732,7 +802,7 @@ impl Engine {
         let lang = v.as_ref().map(|v| v.lang).unwrap_or_else(|| layout::detect_script(&shown).unwrap_or(main));
         let text = v.as_ref().map(|v| v.text.clone()).unwrap_or_else(|| shown.clone());
         let reason = v.as_ref().map(|v| v.reason);
-        let punct_lang = self.options.preferred_lang.unwrap_or(lang);
+        let punct_lang = lang;
         let out = if plain { b } else { read(bs, punct_lang) };
         let typed: String = keys.iter().map(|s| s.c).collect();
         let back = layout::detect_script(&typed).unwrap_or(first);

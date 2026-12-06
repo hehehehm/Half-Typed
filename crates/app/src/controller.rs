@@ -1,7 +1,9 @@
 
 use crate::app_id::is_hidden_app;
 use layout_keeper_core::config::exe_name;
-use layout_keeper_core::{Config, Engine, Hotkey, HotkeyCode, Key, Lang, Replacement};
+use crate::picker::{Kind as PickKind, Offer, Press};
+use layout_keeper_core::candidates;
+use layout_keeper_core::{Config, Engine, Hotkey, HotkeyCode, Key, Lang, PickMode, Replacement};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -48,6 +50,8 @@ pub struct Controller {
     window_changed: bool,
     enforce: Option<Lang>,
     enforce_since: Option<Instant>,
+    offer: Option<crate::picker::Offer>,
+    offer_gen: u64,
 }
 
 impl Controller {
@@ -82,6 +86,8 @@ impl Controller {
             window_changed: false,
             enforce: None,
             enforce_since: None,
+            offer: None,
+            offer_gen: 0,
         }
     }
 
@@ -104,6 +110,86 @@ impl Controller {
 
     pub fn pause_hotkey(&self) -> Option<Hotkey> {
         self.config.pause_hotkey
+    }
+
+    pub fn offer(&self) -> Option<&Offer> {
+        self.offer.as_ref()
+    }
+
+    pub fn offer_gen(&self) -> u64 {
+        self.offer_gen
+    }
+
+    fn set_offer(&mut self, o: Option<Offer>) {
+        if self.offer.is_none() && o.is_none() {
+            return;
+        }
+        self.offer = o;
+        self.offer_gen += 1;
+    }
+
+    fn make_offer(&mut self, kind: PickKind, typed: &str, applied: Option<&str>) {
+        let list = candidates::pick(&candidates::rank(typed, applied), 3);
+        if list.len() < 2 {
+            return;
+        }
+        let original = list.iter().position(|c| c.kind == candidates::Kind::Original).unwrap_or(list.len() - 1);
+        let items: Vec<String> = list.into_iter().map(|c| c.text).collect();
+        self.set_offer(Some(Offer::new(kind, items, original)));
+    }
+
+    fn consider_offer(&mut self, corrected: bool) {
+        let mode = self.config.pick_mode;
+        if mode == PickMode::Off {
+            return;
+        }
+        let Some((typed, shown)) = self.engine.last_word() else { return };
+        if corrected && typed != shown {
+            match mode {
+                PickMode::Bar => self.make_offer(PickKind::Bar, &typed, Some(&shown)),
+                PickMode::List if candidates::doubtful(&typed, Some(&shown)) => self.make_offer(PickKind::List, &typed, Some(&shown)),
+                _ => {}
+            }
+        } else if !corrected && mode == PickMode::List && typed == shown && candidates::doubtful(&typed, None) {
+            self.make_offer(PickKind::List, &typed, None);
+        }
+    }
+
+    pub fn offer_press(&mut self, p: Press) -> Option<Vec<Command>> {
+        let o = self.offer.as_mut()?;
+        let n = o.items.len();
+        let pick = match (o.kind, p) {
+            (PickKind::List, Press::Next) => {
+                o.active = (o.active + 1) % n;
+                self.offer_gen += 1;
+                return Some(vec![]);
+            }
+            (PickKind::List, Press::Prev) => {
+                o.active = (o.active + n - 1) % n;
+                self.offer_gen += 1;
+                return Some(vec![]);
+            }
+            (PickKind::List, Press::Cancel) => {
+                self.set_offer(None);
+                return Some(vec![]);
+            }
+            (PickKind::List, Press::Choose) => o.active,
+            (PickKind::List, Press::Pick(i)) | (PickKind::Bar, Press::AltPick(i)) if i < n => i,
+            _ => return None,
+        };
+        let text = o.items[pick].clone();
+        self.set_offer(None);
+        let typed = self.engine.last_word().map(|w| w.0);
+        match self.engine.replace_last(&text) {
+            Some(r) => {
+                self.replacement_pending = true;
+                if let Some(t) = typed.filter(|t| *t != text) {
+                    self.last_correction = Some((t, text));
+                }
+                Some(vec![Command::Replace(r)])
+            }
+            None => Some(vec![]),
+        }
     }
 
     pub fn take_last_correction(&mut self) -> Option<(String, String)> {
@@ -274,6 +360,9 @@ impl Controller {
     }
 
     pub fn tick(&mut self, app: Option<&str>, layout: Option<Lang>) -> Vec<Command> {
+        if self.offer.as_ref().is_some_and(|o| o.expired()) {
+            self.set_offer(None);
+        }
         self.maybe_reload();
         self.poll_request();
         let mut out = Vec::new();
@@ -418,6 +507,9 @@ impl Controller {
 
     pub fn on_input(&mut self, input: Input) -> Vec<Command> {
         self.refresh_preferred_lang();
+        if matches!(input, Input::Key { .. }) {
+            self.set_offer(None);
+        }
         if self.own_focus && !matches!(input, Input::Summon | Input::Pause) {
             return vec![];
         }
@@ -451,6 +543,8 @@ impl Controller {
         if let (Some(l), None, None) = (self.layout, self.self_switch, self.apply_want) {
             self.engine.note_layout(l);
         }
+        self.set_offer(None);
+        let boundary = matches!(input, Input::Key { key: Key::Boundary(_), .. }) || matches!(input, Input::Key { key: Key::Char(c), .. } if c.is_whitespace());
         let rep = match input {
             Input::Key { key, modifiers } => self.engine.feed(key, modifiers),
             Input::Hotkey => match self.engine.manual_convert(self.layout.unwrap_or(Lang::En)) {
@@ -473,9 +567,15 @@ impl Controller {
                         self.last_correction = Some((typed.to_string(), fixed.to_string()));
                     }
                 }
+                if matches!(input, Input::Key { .. }) {
+                    self.consider_offer(true);
+                }
                 vec![Command::Replace(r)]
             }
             None => {
+                if boundary {
+                    self.consider_offer(false);
+                }
                 if let Some(lang) = nudge {
                     if self.hands_off {
                         vec![]
@@ -668,6 +768,75 @@ mod activation_tests {
         assert!(c.hands_off);
         c.on_input(Input::Key { key: Key::Char(' '), modifiers: false });
         assert!(!c.hands_off);
+    }
+
+    fn type_word(c: &mut Controller, w: &str) -> Vec<Command> {
+        let mut out = Vec::new();
+        for ch in w.chars() {
+            let key = if ch == ' ' { Key::Boundary(' ') } else { Key::Char(ch) };
+            out.extend(c.on_input(Input::Key { key, modifiers: false }));
+        }
+        out
+    }
+
+    fn ru_ctl(mode: PickMode) -> Controller {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        cfg.pick_mode = mode;
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        c.layout = Some(Lang::En);
+        c
+    }
+
+    #[test]
+    fn bar_offer_after_correction_and_alt_pick() {
+        let mut c = ru_ctl(PickMode::Bar);
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(_))), "{cmds:?}");
+        c.replace_succeeded(Lang::Ru);
+        let o = c.offer().cloned().expect("offer");
+        assert_eq!(o.kind, PickKind::Bar);
+        assert_eq!(o.items[0], "привет");
+        assert_eq!(o.items[o.original], "ghbdtn");
+        assert!(c.offer_press(Press::Next).is_none());
+        let cmds = c.offer_press(Press::AltPick(o.original)).expect("consumed");
+        match &cmds[0] {
+            Command::Replace(r) => {
+                assert_eq!(r.insert, "ghbdtn ");
+                assert_eq!(r.delete, 7);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(c.offer().is_none());
+    }
+
+    #[test]
+    fn offer_off_and_cleared_by_typing() {
+        let mut c = ru_ctl(PickMode::Off);
+        type_word(&mut c, "ghbdtn ");
+        assert!(c.offer().is_none());
+        let mut c = ru_ctl(PickMode::Bar);
+        type_word(&mut c, "ghbdtn ");
+        assert!(c.offer().is_some());
+        c.on_input(Input::Key { key: Key::Char('f'), modifiers: false });
+        assert!(c.offer().is_none());
+    }
+
+    #[test]
+    fn list_keys_cycle_and_cancel() {
+        let mut c = ru_ctl(PickMode::List);
+        c.make_offer(PickKind::List, "ghbdtn", Some("привет"));
+        let g = c.offer_gen();
+        assert_eq!(c.offer_press(Press::Next), Some(vec![]));
+        assert_eq!(c.offer().unwrap().active, 1);
+        assert!(c.offer_gen() > g);
+        assert_eq!(c.offer_press(Press::Prev), Some(vec![]));
+        assert_eq!(c.offer().unwrap().active, 0);
+        assert!(c.offer_press(Press::AltPick(0)).is_none());
+        assert_eq!(c.offer_press(Press::Cancel), Some(vec![]));
+        assert!(c.offer().is_none());
     }
 
     #[test]

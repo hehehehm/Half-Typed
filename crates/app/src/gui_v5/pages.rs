@@ -4,7 +4,7 @@ use crate::gui::{App, AppMode, AppsPane, Focus, HotkeySlot, PendingDelete, Tab};
 use crate::icons::basename;
 use crate::vault_ui::Edit;
 use eframe::egui::{self, Rounding, Stroke, Vec2};
-use layout_keeper_core::Boldness;
+use layout_keeper_core::{Boldness, PickMode};
 use layout_keeper_core::{userdict, Lang};
 use layout_keeper_core::vault::{Card, Login};
 use zeroize::Zeroizing;
@@ -248,6 +248,19 @@ impl App {
             ui.label(egui::RichText::new(self.cfg.boldness.hint()).size(12.0).color(pal.mutd));
             theme::row_sep(ui, pal);
             changed |= theme::toggle_row(ui, pal, "Исправлять опечатки", &mut self.cfg.fix_typos);
+            theme::row_sep(ui, pal);
+            ui.label(egui::RichText::new("Выбор варианта").size(14.0).color(pal.ink));
+            let mut pm = self.cfg.pick_mode;
+            if theme::segment(ui, pal, &mut pm, &[(PickMode::Off, "Выкл"), (PickMode::List, "Список у курсора"), (PickMode::Bar, "Полоса после исправления")]) {
+                self.cfg.pick_mode = pm;
+                changed = true;
+            }
+            let hint = match self.cfg.pick_mode {
+                PickMode::Off => "Варианты не показываются.",
+                PickMode::List => "При сомнении под курсором появляется список: Tab — следующий, Enter — выбрать, Esc — оставить.",
+                PickMode::Bar => "После исправления у курсора видна полоса вариантов, Alt+1…3 заменяет слово.",
+            };
+            ui.label(egui::RichText::new(hint).size(12.0).color(pal.mutd));
         });
         theme::card(ui, pal, |ui| {
             theme::card_title(ui, pal, "Клавиши", None);

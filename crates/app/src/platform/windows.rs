@@ -1,5 +1,6 @@
 
 use crate::controller::{Command, Controller, Input};
+use crate::picker::Press;
 use layout_keeper_core::{layout, HotkeyCode, Key, Lang, Replacement};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -144,6 +145,7 @@ struct State {
     rshift: bool,
     swallow_up: Option<u32>,
     word_lang: Option<Lang>,
+    picker_gen: u64,
 }
 
 thread_local! {
@@ -546,6 +548,99 @@ fn match_hotkey(st: &State, vk: u32) -> Option<Input> {
     }
 }
 
+fn caret_spot() -> crate::picker::win::Spot {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let tid = GetWindowThreadProcessId(fg, ptr::null_mut());
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        let mut spot = None;
+        if GetGUIThreadInfo(tid, &mut info) != 0 && !info.hwndCaret.is_null() {
+            let r: RECT = info.rcCaret;
+            if r.bottom > r.top {
+                let mut a = POINT { x: r.left, y: r.top };
+                let mut b = POINT { x: r.left, y: r.bottom };
+                if ClientToScreen(info.hwndCaret, &mut a) != 0 && ClientToScreen(info.hwndCaret, &mut b) != 0 {
+                    spot = Some((a.x, a.y, b.y));
+                }
+            }
+        }
+        let (left, top, bottom) = spot.or_else(|| msaa_caret(fg)).unwrap_or_else(|| {
+            let mut p = POINT { x: 0, y: 0 };
+            windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+            (p.x, p.y, p.y + 20)
+        });
+        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let mut work = [0i32, 0, 1920, 1080];
+        if !mon.is_null() && GetMonitorInfoW(mon, &mut mi) != 0 {
+            work = [mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom];
+        }
+        crate::picker::win::Spot { left, top, bottom, work, scale: dpi_scale(fg) }
+    }
+}
+
+#[repr(C)]
+struct AccVar {
+    vt: u16,
+    r: [u16; 3],
+    val: i64,
+    pad: i64,
+}
+
+type AccLocation = unsafe extern "system" fn(*mut std::ffi::c_void, *mut i32, *mut i32, *mut i32, *mut i32, AccVar) -> i32;
+type AccRelease = unsafe extern "system" fn(*mut std::ffi::c_void) -> u32;
+
+fn msaa_caret(fg: HWND) -> Option<(i32, i32, i32)> {
+    static COM: std::sync::Once = std::sync::Once::new();
+    COM.call_once(|| unsafe {
+        windows_sys::Win32::System::Com::CoInitializeEx(ptr::null(), 0x2);
+    });
+    let iid = windows_sys::core::GUID::from_u128(0x618736e0_3c3d_11cf_810c_00aa00389b71);
+    unsafe {
+        let mut obj: *mut std::ffi::c_void = ptr::null_mut();
+        let focus = {
+            let tid = GetWindowThreadProcessId(fg, ptr::null_mut());
+            let mut info: GUITHREADINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            if GetGUIThreadInfo(tid, &mut info) != 0 && !info.hwndFocus.is_null() { info.hwndFocus } else { fg }
+        };
+        if windows_sys::Win32::UI::Accessibility::AccessibleObjectFromWindow(focus, 0xFFFF_FFF8, &iid, &mut obj) < 0 || obj.is_null() {
+            return None;
+        }
+        let vtbl = *(obj as *const *const usize);
+        let loc: AccLocation = std::mem::transmute(*vtbl.add(22));
+        let rel: AccRelease = std::mem::transmute(*vtbl.add(2));
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+        let hr = loc(obj, &mut x, &mut y, &mut w, &mut h, AccVar { vt: 3, r: [0; 3], val: 0, pad: 0 });
+        rel(obj);
+        (hr >= 0 && h > 0 && (x != 0 || y != 0)).then_some((x, y, y + h))
+    }
+}
+
+fn sync_picker(st: &mut State) {
+    let g = st.ctl.offer_gen();
+    if g == st.picker_gen {
+        return;
+    }
+    st.picker_gen = g;
+    match st.ctl.offer() {
+        Some(o) => crate::picker::win::show(o, &caret_spot()),
+        None => crate::picker::win::hide(),
+    }
+}
+
+fn sync_picker_now() {
+    STATE.with(|s| {
+        if let Ok(mut g) = s.try_borrow_mut() {
+            if let Some(st) = g.as_mut() {
+                sync_picker(st);
+            }
+        }
+    });
+}
+
 fn enqueue(st: &mut State, input: Input) {
     let cmds = st.ctl.on_input(input);
     if !cmds.is_empty() {
@@ -583,6 +678,33 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
     }
     if !down || is_modifier(vk) {
         return false;
+    }
+    if st.ctl.offer().is_some() {
+        let (c, a, sh, m) = combo_mods();
+        let press = match vk {
+            0x09 if !c && !a && !m => Some(if sh { Press::Prev } else { Press::Next }),
+            0x0D if !c && !a && !m && !sh => Some(Press::Choose),
+            0x1B if !c && !a && !m && !sh => Some(Press::Cancel),
+            0x31..=0x39 if !c && !a && !m && !sh => Some(Press::Pick((vk - 0x31) as usize)),
+            0x31..=0x39 if a && !c && !m && !sh => Some(Press::AltPick((vk - 0x31) as usize)),
+            0x61..=0x69 if a && !c && !m && !sh => Some(Press::AltPick((vk - 0x61) as usize)),
+            _ => None,
+        };
+        if let Some(cmds) = press.and_then(|p| st.ctl.offer_press(p)) {
+            if a {
+                unsafe {
+                    let dummy = [key_input(0xE8, 0, 0), key_input(0xE8, 0, KEYEVENTF_KEYUP)];
+                    SendInput(2, dummy.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+                }
+            }
+            st.swallow_up = Some(vk);
+            sync_picker(st);
+            if !cmds.is_empty() {
+                st.pending.extend(cmds);
+                unsafe { PostThreadMessageW(st.thread_id, WM_LK_FLUSH, 0, 0) };
+            }
+            return true;
+        }
     }
     KEY_SEQ.fetch_add(1, Ordering::SeqCst);
     crate::overlay::dismiss();
@@ -700,6 +822,7 @@ fn replay(ev: Deferred) {
 
 fn pump() {
     flush();
+    sync_picker_now();
     loop {
         let Some(ev) = DEFER.with(|d| d.borrow_mut().pop_front()) else { break };
         let bit = mod_bit(ev.vk);
@@ -827,7 +950,9 @@ fn flush() {
                         if let Some(st) = s.borrow_mut().as_mut() {
                             st.ctl.replace_succeeded(r.target);
                             if let Some((typed, fixed)) = st.ctl.take_last_correction() {
-                                crate::overlay::show_correction(&typed, &fixed);
+                                if st.ctl.offer().is_none() && st.ctl.config.pick_mode == layout_keeper_core::PickMode::Off {
+                                    crate::overlay::show_correction(&typed, &fixed);
+                                }
                             }
                         }
                     });
@@ -1169,7 +1294,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         DAEMON_THREAD.store(thread_id, std::sync::atomic::Ordering::SeqCst);
         STATE.with(|s| {
             *s.borrow_mut() =
-                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None })
+                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None, picker_gen: 0 })
         });
         let hmod = GetModuleHandleW(ptr::null());
         HOOK_MOD.store(hmod as isize, Ordering::SeqCst);
@@ -1201,6 +1326,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                 }
                 WM_TIMER => {
                     pump();
+                    sync_picker_now();
                     watchdog();
                     tick();
                     if let Some(t) = &tray {

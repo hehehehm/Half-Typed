@@ -1,6 +1,8 @@
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::core::GUID;
@@ -14,7 +16,17 @@ const VT_BOOL: u16 = 11;
 const ES_PASSWORD: i32 = 0x20;
 
 static SECRET: AtomicBool = AtomicBool::new(false);
-static POKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+static POKE: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+static BUSY_SINCE: AtomicU64 = AtomicU64::new(0);
+static BASE: OnceLock<Instant> = OnceLock::new();
+static SINK: OnceLock<SeedSink> = OnceLock::new();
+
+pub type SeedSink = fn(u64, String, Option<char>);
+
+enum Job {
+    Check,
+    Seed(u64, bool),
+}
 
 #[repr(C)]
 struct Variant {
@@ -36,21 +48,64 @@ unsafe fn slot(obj: *mut c_void, i: usize) -> *const c_void {
 }
 
 pub fn active() -> bool {
+    let since = BUSY_SINCE.load(Ordering::Relaxed);
+    if since != 0 {
+        let age = now_ms().saturating_sub(since);
+        if age > 400 {
+            SECRET.store(false, Ordering::Relaxed);
+        }
+        if age > 3000 {
+            BUSY_SINCE.store(0, Ordering::Relaxed);
+            log::warn!("UI Automation worker stalled for {age} ms; starting a new one");
+            spawn_worker();
+        }
+    }
     SECRET.load(Ordering::Relaxed)
 }
 
 pub fn poke() {
+    send(Job::Check);
+}
+
+pub fn request_seed(seq: u64, at_end: bool) {
+    send(Job::Seed(seq, at_end));
+}
+
+fn send(job: Job) {
     if let Some(m) = POKE.get() {
         if let Ok(s) = m.try_lock() {
-            let _ = s.send(());
+            let _ = s.send(job);
         }
     }
 }
 
-pub fn start() {
-    let (tx, rx) = channel::<()>();
-    if POKE.set(Mutex::new(tx)).is_err() {
+fn now_ms() -> u64 {
+    BASE.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+fn panic_text(e: &(dyn std::any::Any + Send)) -> String {
+    e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
+}
+
+pub fn start(sink: SeedSink) {
+    if SINK.set(sink).is_err() {
         return;
+    }
+    spawn_worker();
+    poke();
+}
+
+fn spawn_worker() {
+    let (tx, rx) = channel::<Job>();
+    match POKE.get() {
+        Some(m) => {
+            if let Ok(mut g) = m.lock() {
+                *g = tx;
+            }
+        }
+        None => {
+            let _ = POKE.set(Mutex::new(tx));
+        }
     }
     std::thread::spawn(move || {
         let uia = unsafe {
@@ -59,13 +114,113 @@ pub fn start() {
             let hr = CoCreateInstance(&CLSID_CUIAUTOMATION, ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_IUIAUTOMATION, &mut p);
             if hr < 0 { ptr::null_mut() } else { p }
         };
-        while rx.recv().is_ok() {
-            while rx.try_recv().is_ok() {}
-            let secret = classic_password() || unsafe { uia_password(uia) };
-            SECRET.store(secret, Ordering::Relaxed);
+        while let Ok(first) = rx.recv() {
+            let mut jobs = vec![first];
+            while let Ok(j) = rx.try_recv() {
+                jobs.push(j);
+            }
+            if jobs.iter().any(|j| matches!(j, Job::Check)) {
+                BUSY_SINCE.store(now_ms(), Ordering::Relaxed);
+                let secret = std::panic::catch_unwind(AssertUnwindSafe(|| classic_password() || unsafe { uia_password(uia) })).unwrap_or_else(|e| {
+                    log::error!("password check panicked: {}", panic_text(e.as_ref()));
+                    false
+                });
+                BUSY_SINCE.store(0, Ordering::Relaxed);
+                SECRET.store(secret, Ordering::Relaxed);
+            }
+            let seed = jobs.iter().filter_map(|j| match j {
+                Job::Seed(seq, end) => Some((*seq, *end)),
+                Job::Check => None,
+            }).last();
+            if let Some((seq, at_end)) = seed {
+                std::thread::sleep(Duration::from_millis(60));
+                if SECRET.load(Ordering::Relaxed) {
+                    continue;
+                }
+                BUSY_SINCE.store(now_ms(), Ordering::Relaxed);
+                let got = std::panic::catch_unwind(AssertUnwindSafe(|| unsafe { caret_context(uia, at_end) })).unwrap_or_else(|e| {
+                    log::error!("caret context panicked: {}", panic_text(e.as_ref()));
+                    None
+                });
+                BUSY_SINCE.store(0, Ordering::Relaxed);
+                if let (Some((left, right)), Some(sink)) = (got, SINK.get()) {
+                    sink(seq, left, right);
+                }
+            }
         }
     });
-    poke();
+}
+
+type GetOut = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+type GetText = unsafe extern "system" fn(*mut c_void, i32, *mut *mut u16) -> i32;
+type MoveBy = unsafe extern "system" fn(*mut c_void, i32, i32, i32, *mut i32) -> i32;
+
+const UIA_TEXT_PATTERN: i32 = 10014;
+
+unsafe fn range_text(range: *mut c_void, max: i32) -> String {
+    let get_text: GetText = std::mem::transmute(slot(range, 12));
+    let mut b: *mut u16 = ptr::null_mut();
+    if get_text(range, max, &mut b) < 0 || b.is_null() {
+        return String::new();
+    }
+    take_bstr(b)
+}
+
+unsafe fn caret_context(uia: *mut c_void, at_end: bool) -> Option<(String, Option<char>)> {
+    if uia.is_null() {
+        return None;
+    }
+    let get_focused: GetFocused = std::mem::transmute(slot(uia, 8));
+    let mut el: *mut c_void = ptr::null_mut();
+    if get_focused(uia, &mut el) < 0 || el.is_null() {
+        return None;
+    }
+    let get_pat: GetPattern = std::mem::transmute(slot(el, 16));
+    let mut tp: *mut c_void = ptr::null_mut();
+    if get_pat(el, UIA_TEXT_PATTERN, &mut tp) < 0 || tp.is_null() {
+        let value = if at_end { pattern_value(el) } else { String::new() };
+        release(el);
+        return (!value.is_empty()).then_some((value, None));
+    }
+    release(el);
+    let get_sel: GetOut = std::mem::transmute(slot(tp, 5));
+    let mut arr: *mut c_void = ptr::null_mut();
+    let hr = get_sel(tp, &mut arr);
+    release(tp);
+    if hr < 0 || arr.is_null() {
+        return None;
+    }
+    let len_fn: ArrLen = std::mem::transmute(slot(arr, 3));
+    let get_fn: ArrGet = std::mem::transmute(slot(arr, 4));
+    let mut n = 0i32;
+    let _ = len_fn(arr, &mut n);
+    let mut range: *mut c_void = ptr::null_mut();
+    if n < 1 || get_fn(arr, 0, &mut range) < 0 || range.is_null() {
+        release(arr);
+        return None;
+    }
+    release(arr);
+    if !range_text(range, 4).is_empty() {
+        release(range);
+        return None;
+    }
+    let clone: GetOut = std::mem::transmute(slot(range, 3));
+    let mut ahead: *mut c_void = ptr::null_mut();
+    let _ = clone(range, &mut ahead);
+    let move_by: MoveBy = std::mem::transmute(slot(range, 14));
+    let mut moved = 0i32;
+    let _ = move_by(range, 0, 0, -48, &mut moved);
+    let left = range_text(range, -1);
+    release(range);
+    let mut right = None;
+    if !ahead.is_null() {
+        let move_ahead: MoveBy = std::mem::transmute(slot(ahead, 14));
+        let mut m = 0i32;
+        let _ = move_ahead(ahead, 1, 0, 1, &mut m);
+        right = range_text(ahead, 2).chars().next();
+        release(ahead);
+    }
+    Some((left, right))
 }
 
 fn classic_password() -> bool {

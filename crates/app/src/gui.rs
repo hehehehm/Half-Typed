@@ -44,7 +44,7 @@ enum PendingDelete {
     Exception { id: String },
 }
 
-const HOME_INNER: [f32; 2] = [920.0, 620.0];
+const HOME_INNER: [f32; 2] = [920.0, 650.0];
 const SECTION_INNER: [f32; 2] = [920.0, 620.0];
 
 pub(crate) fn hide_window(ctx: &egui::Context) {
@@ -1690,7 +1690,7 @@ fn lang_name(l: Lang) -> &'static str {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        v5::Palette::new(self.cfg.light_theme).bg.to_normalized_gamma_f32()
+        v5::Palette::editorial().bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -17,8 +17,9 @@ impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
         self.pull_corrections();
         if self.vault_popup {
-            st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
-            let pal = Palette::new(self.cfg.light_theme);
+            theme::set_editorial(true);
+        super::editorial::visuals(ctx, Palette::editorial());
+            let pal = Palette::editorial();
             let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
             let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
             let content_h = egui::CentralPanel::default()
@@ -45,8 +46,9 @@ impl App {
             return;
         }
         if self.panel_only {
-            st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
-            let pal = Palette::new(self.cfg.light_theme);
+            theme::set_editorial(true);
+        super::editorial::visuals(ctx, Palette::editorial());
+            let pal = Palette::editorial();
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::none()
@@ -70,8 +72,9 @@ impl App {
         }
         self.catalog.poll(ctx);
         self.expire_pending_delete(ctx);
-        st::apply(ctx, !self.cfg.light_theme, Palette::new(self.cfg.light_theme).acc);
-        let pal = Palette::new(self.cfg.light_theme);
+        theme::set_editorial(true);
+        super::editorial::visuals(ctx, Palette::editorial());
+        let pal = Palette::editorial();
         if self.welcome_open {
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(24.0)))
@@ -84,7 +87,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
-        if let Some(t) = self.field_shell(ctx, focus, pal) {
+        if let Some(t) = self.editorial_shell(ctx, focus) {
             if t == Tab::Vault {
                 self.v5.vault_pane = VaultPane::Main;
             }
@@ -1457,8 +1460,12 @@ impl App {
         let rows = crate::recent::load();
         let mapped: Vec<Correction> = rows
             .into_iter()
-            .map(|r| Correction { typed: r.typed, fixed: r.fixed, app: r.app, undone: r.undone })
+            .map(|r| Correction { typed: r.typed, fixed: r.fixed, app: r.app, undone: r.undone, at: r.at })
             .collect();
+        let today = crate::recent::today();
+        if today != self.v5.today {
+            self.v5.today = today;
+        }
         if mapped != self.v5.corrections {
             self.v5.corrections = mapped;
         }

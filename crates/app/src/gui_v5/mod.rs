@@ -8,6 +8,7 @@ mod ui;
 mod pages;
 mod v17;
 mod field;
+mod editorial;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};
@@ -20,6 +21,7 @@ pub struct Correction {
     pub fixed: String,
     pub app: String,
     pub undone: bool,
+    pub at: u64,
 }
 
 
@@ -131,6 +133,7 @@ pub struct Ui5 {
     pub recovery: RecoveryUi,
     pub import: ImportUi,
     pub corrections: Vec<Correction>,
+    pub today: crate::recent::Today,
     pub toast: Option<(String, String, std::time::Instant)>,
     pub copies_dismissed: bool,
     pub tray_open: bool,
@@ -157,6 +160,7 @@ impl Default for Ui5 {
             recovery: RecoveryUi::default(),
             import: ImportUi::default(),
             corrections: Vec::new(),
+            today: crate::recent::Today::default(),
             toast: None,
             copies_dismissed: false,
             tray_open: false,

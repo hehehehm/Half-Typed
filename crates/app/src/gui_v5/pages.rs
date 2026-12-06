@@ -344,7 +344,7 @@ impl App {
                     egui::Button::new(egui::RichText::new(shown).color(pal.ink).size(13.0))
                         .fill(pal.muted_bg)
                         .stroke(Stroke::new(1.0, pal.line))
-                        .rounding(Rounding::same(theme::BTN_R)),
+                        .rounding(Rounding::same(theme::btn_r())),
                 );
                 if r.clicked() {
                     self.capturing_hotkey = if capturing { None } else { Some(slot) };

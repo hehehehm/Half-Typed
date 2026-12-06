@@ -247,14 +247,7 @@ pub fn bloom(p: &egui::Painter, c: Pos2, r: f32, col: Color32, ring: bool, light
 pub fn text(p: &egui::Painter, pos: Pos2, anchor: Align2, s: &str, font: FontId, col: Color32, ink: Ink) -> Rect {
     let g = p.layout_no_wrap(s.to_owned(), font, col);
     let r = anchor.anchor_size(pos, g.size());
-    let mut ds = Vec::new();
-    for rad in [1.0f32, 2.0] {
-        for k in 0..8 {
-            let a = k as f32 / 8.0 * std::f32::consts::TAU;
-            ds.push(Vec2::new(a.cos() * rad, a.sin() * rad));
-        }
-    }
-    for d in ds {
+    for d in [Vec2::new(-1.2, -1.2), Vec2::new(1.2, -1.2), Vec2::new(-1.2, 1.2), Vec2::new(1.2, 1.2)] {
         p.galley_with_override_text_color(r.min + d, g.clone(), ink.halo);
     }
     p.galley_with_override_text_color(r.min, g, col);

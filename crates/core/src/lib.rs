@@ -1,3 +1,4 @@
+pub mod candidates;
 pub mod config;
 pub mod engine;
 pub mod ffi;
@@ -7,7 +8,7 @@ pub mod morph;
 pub mod userdict;
 pub mod vault;
 
-pub use config::{Boldness, Config, Hotkey, HotkeyCode, LogoStyle, TypoLevel};
+pub use config::{Boldness, PickMode, Config, Hotkey, HotkeyCode, LogoStyle, TypoLevel};
 pub use engine::{Decision, Engine, EngineOptions, Key, Learned, Replacement};
 pub use layout::Lang;
 pub use userdict::UserWords;

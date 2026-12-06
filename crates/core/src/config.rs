@@ -20,6 +20,15 @@ pub enum TypoLevel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum PickMode {
+    Off,
+    List,
+    #[default]
+    Bar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Boldness {
     #[default]
     Cautious,
@@ -351,6 +360,8 @@ pub struct Config {
     pub undo_hotkey: Hotkey,
     #[serde(default = "default_true")]
     pub undo_on_backspace: bool,
+    #[serde(default)]
+    pub pick_mode: PickMode,
     #[serde(default = "default_undo_key")]
     pub undo_key: Hotkey,
     #[serde(default)]
@@ -415,6 +426,7 @@ impl Default for Config {
             hidden_apps: Vec::new(),
             undo_hotkey: default_undo_hotkey(),
             undo_on_backspace: true,
+            pick_mode: PickMode::default(),
             undo_key: default_undo_key(),
             never_correct: Vec::new(),
             typo_level: TypoLevel::default(),

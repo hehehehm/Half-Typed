@@ -20,6 +20,7 @@ mod gui;
 mod icons;
 mod logos;
 mod overlay;
+mod picker;
 mod platform;
 mod recent;
 mod selection;
@@ -119,6 +120,11 @@ fn real_main() -> Result<(), String> {
                 cfg.autocorrect, cfg.learns_layouts(), cfg.hotkey, cfg.summon_hotkey, cfg.apps.len()
             );
             platform::run(Controller::new(cfg, Some(path)))
+        }
+        "picker-demo" => {
+            let dir = args.get(1).cloned().unwrap_or_else(|| ".".into());
+            let tag = args.get(2).cloned().unwrap_or_else(|| "shot".into());
+            picker::demo(std::path::Path::new(&dir), &tag)
         }
         "gui" | "settings" => {
             let open_vault = args.iter().any(|a| a == "--vault" || a == "vault");

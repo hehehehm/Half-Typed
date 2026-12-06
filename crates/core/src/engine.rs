@@ -300,6 +300,42 @@ impl Engine {
         (fix.typed != last.word).then_some((fix.typed.as_str(), last.word.as_str()))
     }
 
+    pub fn last_word(&self) -> Option<(String, String)> {
+        if !self.keys.is_empty() || self.stale {
+            return None;
+        }
+        let last = self.last.as_ref()?;
+        let typed = last.fix.as_ref().map(|f| f.typed.clone()).unwrap_or_else(|| last.word.clone());
+        Some((typed, last.word.clone()))
+    }
+
+    pub fn replace_last(&mut self, text: &str) -> Option<Replacement> {
+        if !self.keys.is_empty() || self.stale || text.is_empty() {
+            return None;
+        }
+        let last = self.last.as_mut()?;
+        if last.word == text {
+            return None;
+        }
+        let target = layout::detect_script(text).unwrap_or(Lang::En);
+        let rep = Replacement {
+            delete: last.word.chars().count() + last.boundary.chars().count(),
+            insert: format!("{text}{}", last.boundary),
+            target,
+        };
+        let typed = last.fix.as_ref().map(|f| f.typed.clone()).unwrap_or_else(|| last.word.clone());
+        if typed == text {
+            last.fix = None;
+        } else if last.fix.is_none() {
+            let back = layout::detect_script(&typed).unwrap_or(target);
+            last.fix = Some(Fix { typed: typed.clone(), typed_boundary: last.boundary.chars().take(1).collect(), back, typo: false });
+        }
+        last.word = text.to_string();
+        last.fresh = false;
+        self.os = Some(target);
+        Some(rep)
+    }
+
     pub fn current_len(&self) -> usize {
         self.keys.len()
     }

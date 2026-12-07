@@ -55,7 +55,10 @@ pub fn detect(path: &std::path::Path, head: &str) -> Format {
     if name.ends_with(".json") || head.trim_start().starts_with('{') || head.trim_start().starts_with('[') {
         return Format::Bitwarden;
     }
-    let h = head.to_ascii_lowercase();
+    let h = head.to_ascii_lowercase().replace('"', "");
+    if h.contains("httprealm") || h.contains("formactionorigin") {
+        return Format::Browser;
+    }
     if h.contains("login_uri") || h.contains("login_username") || (h.contains("name") && h.contains("totp") && h.contains("username")) {
         return Format::Bitwarden;
     }
@@ -241,10 +244,17 @@ fn parse_csv(data: &str, fmt: Format) -> Preview {
             p.cards.push(c);
             continue;
         }
+        let url = get(url_i);
+        if url.starts_with("chrome://") || url.starts_with("about:") {
+            continue;
+        }
         let mut l = Login::default();
         l.label = get(name_i);
         if l.label.is_empty() {
-            l.label = get(url_i);
+            l.label = layout_keeper_core::vault::clean_domain(&url);
+        }
+        if l.label.is_empty() {
+            l.label = url.clone();
         }
         l.username = get(user_i);
         l.password = get(pass_i);
@@ -450,4 +460,24 @@ pub fn shred_file(path: &std::path::Path) -> Result<(), String> {
         f.flush().map_err(|e| e.to_string())?;
     }
     std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod firefox_tests {
+    use super::*;
+
+    const FF: &str = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timePasswordChanged\",\"timeLastUsed\"\n\"https://mail.example.com\",\"ann\",\"p,1\"\"x\",,\"https://mail.example.com\",\"{a}\",\"1\",\"1\",\"1\"\n\"chrome://FirefoxAccounts\",\"x\",\"y\",,,\"{b}\",\"1\",\"1\",\"1\"\n";
+
+    #[test]
+    fn firefox_csv_detected_and_parsed() {
+        let path = std::path::Path::new("logins.csv");
+        assert_eq!(detect(path, FF), Format::Browser);
+        let p = parse_csv(FF, Format::Browser);
+        assert_eq!(p.logins.len(), 1);
+        let l = &p.logins[0];
+        assert_eq!(l.label, "mail.example.com");
+        assert_eq!(l.domain, "mail.example.com");
+        assert_eq!(l.username, "ann");
+        assert_eq!(l.password, "p,1\"x");
+    }
 }

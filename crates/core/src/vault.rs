@@ -62,16 +62,47 @@ pub fn clean_domain(s: &str) -> String {
     t.strip_prefix("www.").unwrap_or(t).trim_matches('.').to_string()
 }
 
+pub fn split_list(s: &str) -> Vec<String> {
+    s.split([',', ';', '\n']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+}
+
+pub fn clean_domains(s: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for d in split_list(s).iter().map(|d| clean_domain(d)) {
+        if !d.is_empty() && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out.join(", ")
+}
+
+pub fn clean_apps(s: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for a in split_list(s) {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(&a)) {
+            out.push(a);
+        }
+    }
+    out.join(", ")
+}
+
 impl Login {
+    pub fn apps(&self) -> Vec<String> {
+        split_list(&self.app_match).into_iter().map(|a| a.to_lowercase()).collect()
+    }
+
+    pub fn domains(&self) -> Vec<String> {
+        split_list(&self.domain).iter().map(|d| clean_domain(d)).filter(|d| !d.is_empty()).collect()
+    }
+
     pub fn matches_app(&self, app_id: &str) -> bool {
-        let m = self.app_match.trim().to_lowercase();
-        !m.is_empty() && app_id.to_lowercase().contains(&m)
+        let id = app_id.to_lowercase();
+        self.apps().iter().any(|m| id.contains(m.as_str()))
     }
 
     pub fn matches_domain(&self, domain: &str) -> bool {
-        let mine = clean_domain(&self.domain);
         let theirs = clean_domain(domain);
-        !mine.is_empty() && !theirs.is_empty() && (theirs == mine || theirs.ends_with(&format!(".{mine}")))
+        !theirs.is_empty() && self.domains().iter().any(|mine| theirs == *mine || theirs.ends_with(&format!(".{mine}")))
     }
 
     pub fn matches_title(&self, title: &str) -> bool {
@@ -84,7 +115,7 @@ impl Login {
         let domain_ok = domain.is_some_and(|d| self.matches_domain(d));
         let title_ok = domain.is_none() && title.is_some_and(|t| self.matches_title(t));
         let site_ok = domain_ok || title_ok;
-        let site_conflict = !clean_domain(&self.domain).is_empty() && domain.is_some_and(|d| !self.matches_domain(d));
+        let site_conflict = !self.domains().is_empty() && domain.is_some_and(|d| !self.matches_domain(d));
         if app_ok && site_ok {
             2
         } else if app_ok && !site_conflict {
@@ -370,5 +401,27 @@ const FAST_RECOVERY_KDF: KdfParams = KdfParams { m_kib: 8 * 1024, t: 2, p: 1 };
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Vault({:?})", self.data)
+    }
+}
+
+#[cfg(test)]
+mod multi_tests {
+    use super::*;
+
+    #[test]
+    fn several_apps_and_sites() {
+        let mut l = Login::default();
+        l.app_match = clean_apps("Telegram, chrome; telegram");
+        l.domain = clean_domains("https://www.mail.example.com/x, example.org\nmail.example.com");
+        assert_eq!(l.app_match, "Telegram, chrome");
+        assert_eq!(l.domain, "mail.example.com, example.org");
+        assert!(l.matches_app("C:\\Apps\\Telegram.exe"));
+        assert!(l.matches_app("chrome.exe"));
+        assert!(!l.matches_app("firefox.exe"));
+        assert!(l.matches_domain("login.example.org"));
+        assert!(l.matches_domain("mail.example.com"));
+        assert!(!l.matches_domain("example.net"));
+        assert_eq!(l.rank(Some("chrome.exe"), None, Some("example.org")), 2);
+        assert_eq!(l.rank(Some("chrome.exe"), None, Some("example.net")), 0);
     }
 }

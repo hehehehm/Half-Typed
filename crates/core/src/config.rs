@@ -380,6 +380,8 @@ pub struct Config {
     pub run_as_admin: bool,
     #[serde(default)]
     pub pause_hotkey: Option<Hotkey>,
+    #[serde(default = "default_dict_hotkey")]
+    pub dict_hotkey: Option<Hotkey>,
     #[serde(default)]
     pub summon_hotkey_user_set: bool,
     #[serde(default)]
@@ -426,6 +428,7 @@ impl Default for Config {
             hidden_apps: Vec::new(),
             undo_hotkey: default_undo_hotkey(),
             undo_on_backspace: true,
+            dict_hotkey: default_dict_hotkey(),
             pick_mode: PickMode::default(),
             undo_key: default_undo_key(),
             never_correct: Vec::new(),
@@ -456,6 +459,10 @@ fn default_convert_single_letters() -> bool {
 
 fn default_undo_hotkey() -> Hotkey {
     Hotkey::BACKSPACE
+}
+
+fn default_dict_hotkey() -> Option<Hotkey> {
+    Some(Hotkey::new(true, true, false, false, HotkeyCode::Letter('d')))
 }
 
 fn default_undo_key() -> Hotkey {

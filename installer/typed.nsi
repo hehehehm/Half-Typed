@@ -79,6 +79,7 @@ Section "Typed" SecMain
   CreateDirectory "$SMPROGRAMS\Typed"
   CreateShortcut "$SMPROGRAMS\Typed\Typed.lnk" "$INSTDIR\Typed.exe" "gui" "$INSTDIR\Typed.exe" 0
   CreateShortcut "$SMPROGRAMS\Typed\Удалить Typed.lnk" "$INSTDIR\Uninstall.exe"
+  nsExec::ExecToLog '"$INSTDIR\Typed.exe" set-aumid "$SMPROGRAMS\Typed\Typed.lnk"'
   ${If} $IsAdmin == 1
   WriteRegStr HKLM "Software\Typed" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Typed" "DisplayName" "Typed ${VERSION}"
@@ -106,6 +107,7 @@ SectionEnd
 
 Section "Значок на рабочем столе" SecDesktop
   CreateShortcut "$DESKTOP\Typed.lnk" "$INSTDIR\Typed.exe" "gui" "$INSTDIR\Typed.exe" 0
+  nsExec::ExecToLog '"$INSTDIR\Typed.exe" set-aumid "$DESKTOP\Typed.lnk"'
 SectionEnd
 
 Section /o "Запускать Typed при входе в Windows" SecAuto

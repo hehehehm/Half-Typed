@@ -461,6 +461,7 @@ impl Daemon {
                     crate::platform::spawn_settings_gui_vault_popup();
                 }
                 Command::ConvertSelection => log::debug!("convert selection is not supported on Linux yet"),
+                Command::AddSelectedWord => log::debug!("adding a selected word is not supported on Linux yet"),
             }
         }
     }

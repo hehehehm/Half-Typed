@@ -697,7 +697,8 @@ impl VaultUi {
                     self.edit = Edit::Login(idx, l);
                     return;
                 }
-                l.domain = layout_keeper_core::vault::clean_domain(&l.domain);
+                l.domain = layout_keeper_core::vault::clean_domains(&l.domain);
+                l.app_match = layout_keeper_core::vault::clean_apps(&l.app_match);
                 l.title_match = l.title_match.trim().to_string();
                 l.app_match = l.app_match.trim().to_string();
                 match idx {

@@ -543,6 +543,8 @@ fn match_hotkey(st: &State, vk: u32) -> Option<Input> {
         Some(Input::Summon)
     } else if st.ctl.pause_hotkey().is_some_and(|h| h.matches(code, c, a, s, m)) {
         Some(Input::Pause)
+    } else if st.ctl.dict_hotkey().is_some_and(|h| h.matches(code, c, a, s, m)) {
+        Some(Input::AddWord)
     } else {
         None
     }
@@ -973,6 +975,11 @@ fn flush() {
                 crate::selection::spawn(WinKeys { hook_thread });
                 true
             }
+            Command::AddSelectedWord => {
+                let hook_thread = STATE.with(|s| s.borrow().as_ref().map(|st| st.thread_id)).unwrap_or(0);
+                crate::selection::spawn_add_word(WinKeys { hook_thread });
+                true
+            }
         };
         if !ok {
             STATE.with(|s| {
@@ -1032,8 +1039,30 @@ unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _
     }
 }
 
-unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {
+static FOCUS_KEY: std::sync::Mutex<(isize, i32, i32)> = std::sync::Mutex::new((0, 0, 0));
+
+unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, w: HWND, o: i32, c: i32, _t: u32, _ms: u32) {
     super::win_secure::poke();
+    let key = (w as isize, o, c);
+    let changed = match FOCUS_KEY.lock() {
+        Ok(mut g) => {
+            let ch = *g != key;
+            *g = key;
+            ch
+        }
+        Err(_) => false,
+    };
+    if changed {
+        STATE.with(|s| {
+            if let Ok(mut g) = s.try_borrow_mut() {
+                if let Some(st) = g.as_mut() {
+                    st.word_lang = None;
+                    st.ctl.context_changed();
+                    sync_picker(st);
+                }
+            }
+        });
+    }
 }
 
 fn daemon_mutex_name() -> Vec<u16> {
@@ -1221,7 +1250,7 @@ static DAEMON_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 fn on_tray_cmd(cmd: crate::tray::TrayCmd) {
     use crate::tray::TrayCmd;
     match cmd {
-        TrayCmd::Show => crate::platform::spawn_settings_gui_panel(),
+        TrayCmd::Show => show_settings(false),
         TrayCmd::ShowVault => show_settings(true),
         TrayCmd::Quit => quit_everything(),
     }

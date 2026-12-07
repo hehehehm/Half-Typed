@@ -273,6 +273,8 @@ impl App {
             theme::row_sep(ui, pal);
             self.hotkey_row_v5(ui, pal, "Пауза исправления", HotkeySlot::Pause);
             theme::row_sep(ui, pal);
+            self.hotkey_row_v5(ui, pal, "Выделенное слово в словарь", HotkeySlot::Dict);
+            theme::row_sep(ui, pal);
             changed |= theme::toggle_row(ui, pal, "Backspace сразу после исправления отменяет его", &mut self.cfg.undo_on_backspace);
         });
         theme::card(ui, pal, |ui| {
@@ -348,6 +350,7 @@ impl App {
                     HotkeySlot::Summon => super::summon_label().to_string(),
                     HotkeySlot::Undo => self.cfg.undo_key.to_string(),
                     HotkeySlot::Pause => self.cfg.pause_hotkey.map(|h| h.to_string()).unwrap_or_else(|| "не задана".into()),
+                    HotkeySlot::Dict => self.cfg.dict_hotkey.map(|h| h.to_string()).unwrap_or_else(|| "не задана".into()),
                 };
                 let capturing = self.capturing_hotkey == Some(slot);
                 let shown = if capturing { "нажмите сочетание…".to_string() } else { text };
@@ -374,11 +377,16 @@ impl App {
                     }
                     HotkeySlot::Undo => self.cfg.undo_key = hk,
                     HotkeySlot::Pause => self.cfg.pause_hotkey = Some(hk),
+                    HotkeySlot::Dict => self.cfg.dict_hotkey = Some(hk),
                 }
                 self.capturing_hotkey = None;
                 self.save();
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if slot == HotkeySlot::Dict {
+                    self.cfg.dict_hotkey = None;
+                    self.save();
+                }
                 if slot == HotkeySlot::Pause {
                     self.cfg.pause_hotkey = None;
                     self.save();
@@ -778,11 +786,21 @@ impl App {
                     theme::caption(ui, pal, "Логин");
                     theme::field(ui, pal, &mut l.username, "", false);
                     theme::caption(ui, pal, "Пароль");
-                    theme::field(ui, pal, &mut l.password, "", true);
-                    theme::caption(ui, pal, "Приложение");
-                    theme::field(ui, pal, &mut l.app_match, "фрагмент пути", false);
-                    theme::caption(ui, pal, "Адрес сайта");
-                    theme::field(ui, pal, &mut l.domain, "mail.example.com", false);
+                    let shown = &mut self.v5.show_pass;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let fw = (ui.available_width() - 40.0).max(80.0);
+                        ui.allocate_ui_with_layout(Vec2::new(fw, theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            theme::field(ui, pal, &mut l.password, "", !*shown);
+                        });
+                        if eye_button(ui, pal, *shown).on_hover_text(if *shown { "Скрыть пароль" } else { "Показать пароль" }).clicked() {
+                            *shown = !*shown;
+                        }
+                    });
+                    theme::caption(ui, pal, "Приложения");
+                    theme::field(ui, pal, &mut l.app_match, "фрагменты пути через запятую: telegram, chrome", false);
+                    theme::caption(ui, pal, "Адреса сайтов");
+                    theme::field(ui, pal, &mut l.domain, "через запятую: mail.example.com, example.org", false);
                     theme::caption(ui, pal, "Заголовок окна");
                     theme::field(ui, pal, &mut l.title_match, "фрагмент заголовка, необязательно", false);
                     ui.label(egui::RichText::new("Заголовок хранится в сейфе только если вы его вписали. Адрес и заголовок не пишутся в журнал.").size(11.0).color(pal.mutd));
@@ -832,9 +850,10 @@ impl App {
                     self.vault.edit = Edit::Login(idx, l);
                     return;
                 }
-                l.domain = layout_keeper_core::vault::clean_domain(&l.domain);
+                l.domain = layout_keeper_core::vault::clean_domains(&l.domain);
                 l.title_match = l.title_match.trim().to_string();
-                l.app_match = l.app_match.trim().to_string();
+                l.app_match = layout_keeper_core::vault::clean_apps(&l.app_match);
+                self.v5.show_pass = false;
                 match idx {
                     Some(i) if i < v.data.logins.len() => v.data.logins[i] = l,
                     _ => v.data.logins.push(l),
@@ -1212,4 +1231,26 @@ fn open_url(url: &str) {
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
+}
+
+fn eye_button(ui: &mut egui::Ui, pal: Palette, shown: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(32.0, theme::ROW), egui::Sense::click());
+    let col = if resp.hovered() { pal.acc } else { pal.mutd };
+    let c = r.center();
+    let p = ui.painter();
+    let pts: Vec<egui::Pos2> = (0..=24)
+        .map(|i| {
+            let t = std::f32::consts::TAU * i as f32 / 24.0;
+            egui::pos2(c.x + 9.0 * t.cos(), c.y + 5.0 * t.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+    p.circle_filled(c, 2.6, col);
+    if !shown {
+        p.line_segment([c + Vec2::new(-9.0, 7.0), c + Vec2::new(9.0, -7.0)], Stroke::new(1.4, col));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }

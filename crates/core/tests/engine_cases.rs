@@ -168,3 +168,13 @@ fn english_dictionary_word_not_switched() {
     assert_eq!(out(Some(Lang::Ru), "here "), "here ");
     assert_eq!(out(Some(Lang::Ru), "ghbdtn "), "привет ");
 }
+
+#[test]
+fn three_letter_neighbour_typo() {
+    for pref in [Some(Lang::Ru), None] {
+        assert_eq!(out(pref, ".tp "), "без ", "{pref:?}");
+    }
+    assert_eq!(out(Some(Lang::Ru), "ytn "), "нет ");
+    assert_eq!(out(Some(Lang::En), "the "), "the ");
+    assert_eq!(out(Some(Lang::Ru), "lkz "), "для ");
+}

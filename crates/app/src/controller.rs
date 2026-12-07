@@ -14,6 +14,7 @@ pub enum Input {
     Undo,
     Summon,
     Pause,
+    AddWord,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum Command {
     Replace(Replacement),
     SummonGui,
     ConvertSelection,
+    AddSelectedWord,
 }
 
 pub struct Controller {
@@ -52,6 +54,7 @@ pub struct Controller {
     enforce_since: Option<Instant>,
     offer: Option<crate::picker::Offer>,
     offer_gen: u64,
+    typed_here: usize,
 }
 
 impl Controller {
@@ -88,6 +91,7 @@ impl Controller {
             enforce_since: None,
             offer: None,
             offer_gen: 0,
+            typed_here: 0,
         }
     }
 
@@ -108,8 +112,38 @@ impl Controller {
         self.config.summon_hotkey
     }
 
+    pub fn dict_hotkey(&self) -> Option<Hotkey> {
+        self.config.dict_hotkey
+    }
+
     pub fn pause_hotkey(&self) -> Option<Hotkey> {
         self.config.pause_hotkey
+    }
+
+    pub fn context_changed(&mut self) {
+        self.engine.reset();
+        self.typed_here = 0;
+        self.set_offer(None);
+    }
+
+    fn count_key(&mut self, key: Key) {
+        match key {
+            Key::Char(_) | Key::Boundary(_) => self.typed_here += 1,
+            Key::Backspace => self.typed_here = self.typed_here.saturating_sub(1),
+            Key::Reset => self.typed_here = 0,
+            Key::Poison => {}
+        }
+    }
+
+    fn guard(&mut self, r: Replacement) -> Option<Replacement> {
+        let fits = self.typed_here > 0 && r.delete <= self.typed_here && r.insert.chars().count() <= r.delete + 2;
+        if !fits {
+            log::warn!("replacement dropped: delete {} insert {} typed here {}", r.delete, r.insert.chars().count(), self.typed_here);
+            self.engine.reset();
+            return None;
+        }
+        self.typed_here = self.typed_here - r.delete + r.insert.chars().count();
+        Some(r)
     }
 
     pub fn offer(&self) -> Option<&Offer> {
@@ -180,7 +214,7 @@ impl Controller {
         let text = o.items[pick].clone();
         self.set_offer(None);
         let typed = self.engine.last_word().map(|w| w.0);
-        match self.engine.replace_last(&text) {
+        match self.engine.replace_last(&text).and_then(|r| self.guard(r)) {
             Some(r) => {
                 self.replacement_pending = true;
                 if let Some(t) = typed.filter(|t| *t != text) {
@@ -373,7 +407,8 @@ impl Controller {
             (None, None) => true,
             _ => false,
         };
-        let app_changed = !own_now && app.is_some() && (!same_exe || window_changed);
+        let back_from_own = self.own_focus && !own_now && app.is_some();
+        let app_changed = !own_now && app.is_some() && (!same_exe || window_changed || back_from_own);
         let mut forced: Option<Lang> = None;
         if let Some((target, want)) = self.reapply.clone() {
             let effective = if own_now || app.is_none() { self.app.as_deref() } else { app };
@@ -421,6 +456,7 @@ impl Controller {
                 }
             }
             self.engine.reset();
+            self.typed_here = 0;
             self.replacement_pending = false;
             self.hands_off = false;
             self.apply_want = None;
@@ -507,14 +543,18 @@ impl Controller {
 
     pub fn on_input(&mut self, input: Input) -> Vec<Command> {
         self.refresh_preferred_lang();
-        if matches!(input, Input::Key { .. }) {
+        if let Input::Key { key, .. } = input {
             self.set_offer(None);
+            self.count_key(key);
         }
         if self.own_focus && !matches!(input, Input::Summon | Input::Pause) {
             return vec![];
         }
         if matches!(input, Input::Summon) {
             return vec![Command::SummonGui];
+        }
+        if matches!(input, Input::AddWord) {
+            return vec![Command::AddSelectedWord];
         }
         if matches!(input, Input::Pause) {
             self.reload_now();
@@ -555,10 +595,11 @@ impl Controller {
                 }
             },
             Input::Undo => self.engine.undo_last(self.layout.unwrap_or(Lang::En)),
-            Input::Summon | Input::Pause => return vec![],
+            Input::Summon | Input::Pause | Input::AddWord => return vec![],
         };
         let nudge = self.engine.take_layout_nudge();
         self.save_learned();
+        let rep = rep.and_then(|r| self.guard(r));
         match rep {
             Some(r) => {
                 self.replacement_pending = true;
@@ -599,6 +640,7 @@ impl Controller {
         }
         self.refresh_preferred_lang();
         self.engine.seed(left, right);
+        self.typed_here = self.engine.current_len();
         self.engine.current_len() > 0
     }
 
@@ -613,6 +655,7 @@ impl Controller {
 
     pub fn replace_failed(&mut self) {
         self.replacement_pending = false;
+        self.typed_here = 0;
         self.engine.reset();
         self.expected = None;
     }
@@ -837,6 +880,37 @@ mod activation_tests {
         assert!(c.offer_press(Press::AltPick(0)).is_none());
         assert_eq!(c.offer_press(Press::Cancel), Some(vec![]));
         assert!(c.offer().is_none());
+    }
+
+    #[test]
+    fn returning_from_own_window_reapplies_saved_layout() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(2);
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))), vec![Lang::Ru]);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        c.tick(Some("typed.exe"), Some(Lang::Ru));
+        assert!(c.own_focus);
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))), vec![Lang::Ru]);
+    }
+
+    #[test]
+    fn no_injection_into_fresh_context() {
+        let mut c = ru_ctl(PickMode::Off);
+        type_word(&mut c, "ghbd");
+        c.context_changed();
+        let cmds = type_word(&mut c, "f");
+        assert!(cmds.iter().all(|x| !matches!(x, Command::Replace(_))), "{cmds:?}");
+        assert!(c.guard(Replacement { delete: 4, insert: "PMf".into(), target: Lang::En }).is_none());
+    }
+
+    #[test]
+    fn guard_allows_normal_correction() {
+        let mut c = ru_ctl(PickMode::Off);
+        c.context_changed();
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "привет ")), "{cmds:?}");
     }
 
     #[test]

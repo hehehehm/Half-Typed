@@ -11,6 +11,8 @@ pub static NvOptimusEnablement: u32 = 0;
 #[used]
 pub static AmdPowerXpressRequestHighPerformance: u32 = 0;
 
+#[cfg(windows)]
+mod aumid;
 mod app_id;
 mod app_catalog;
 mod brand;
@@ -86,6 +88,11 @@ fn default_cmd() -> &'static str {
 }
 
 fn real_main() -> Result<(), String> {
+    #[cfg(windows)]
+    unsafe {
+        let id: Vec<u16> = aumid::APP_ID.encode_utf16().chain(std::iter::once(0)).collect();
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let start_hidden = args.iter().any(|a| a == "--hidden");
     let cmd = match args.first().map(|s| s.as_str()) {
@@ -120,6 +127,21 @@ fn real_main() -> Result<(), String> {
                 cfg.autocorrect, cfg.learns_layouts(), cfg.hotkey, cfg.summon_hotkey, cfg.apps.len()
             );
             platform::run(Controller::new(cfg, Some(path)))
+        }
+        "set-aumid" => {
+            #[cfg(windows)]
+            {
+                let mut bad = 0;
+                for p in args.iter().skip(1) {
+                    if let Err(e) = aumid::tag_shortcut(p) {
+                        eprintln!("{p}: {e}");
+                        bad += 1;
+                    }
+                }
+                return if bad == 0 { Ok(()) } else { Err(format!("{bad} shortcut(s) not tagged")) };
+            }
+            #[cfg(not(windows))]
+            Ok(())
         }
         "picker-demo" => {
             let dir = args.get(1).cloned().unwrap_or_else(|| ".".into());

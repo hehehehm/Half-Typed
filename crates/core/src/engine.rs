@@ -9,6 +9,7 @@ pub const MAIN_WORD: &str = "main language";
 pub const BACKUP_WORD: &str = "backup language";
 pub const LAYOUT_SWITCH: &str = "layout switched while typing";
 pub const TYPO_FIX: &str = "typo fix";
+const SHORT_TYPO: &str = "short typo fix";
 pub const NO_MATCH: &str = "no dictionary match";
 pub const DISABLED: &str = "autocorrect disabled";
 pub const SKIPPED: &str = "skipped token";
@@ -245,6 +246,45 @@ fn fix_typo(lex: &Lexicon, users: &UserWords, w: &str) -> Option<(u32, String)> 
         }
     }
     best
+}
+
+fn key_pos(c: char) -> Option<(usize, usize)> {
+    const ROWS: [&str; 4] = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"];
+    let us = layout::ru_to_en(c).unwrap_or(c).to_ascii_lowercase();
+    ROWS.iter().enumerate().find_map(|(r, row)| row.chars().position(|x| x == us).map(|i| (r, i)))
+}
+
+fn neighbours(a: char, b: char) -> bool {
+    match (key_pos(a), key_pos(b)) {
+        (Some((ra, ca)), Some((rb, cb))) => ra == rb && ca.abs_diff(cb) == 1,
+        _ => false,
+    }
+}
+
+fn short_typo(lex: &Lexicon, w: &str) -> Option<String> {
+    let cs: Vec<char> = w.chars().collect();
+    if cs.len() != 3 || !cs.iter().all(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let abc: Vec<char> = match lex.lang {
+        Lang::Ru => ('а'..='я').collect(),
+        Lang::En => ('a'..='z').collect(),
+    };
+    let mut hits = Vec::new();
+    for i in 0..3 {
+        for &c in &abc {
+            if c == cs[i] || !neighbours(c, cs[i]) {
+                continue;
+            }
+            let mut v = cs.clone();
+            v[i] = c;
+            let cand: String = v.into_iter().collect();
+            if lex.is_short(&cand) && !hits.contains(&cand) {
+                hits.push(cand);
+            }
+        }
+    }
+    (hits.len() == 1).then(|| hits.remove(0))
 }
 
 pub fn never_key(token: &str) -> String {
@@ -724,6 +764,21 @@ impl Engine {
             if lb.is_short(&rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
+            if o.fix_typos && letters == 3 && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) {
+                let langs: Vec<Lang> = match switched {
+                    Some(l) => vec![l],
+                    None => vec![main, back],
+                };
+                for l in langs {
+                    let (w, cased) = if l == main { (&rm, &rm_cased) } else { (&rb, &rb_cased) };
+                    if lexicon::get(l).is_word(w) {
+                        continue;
+                    }
+                    if let Some(f) = short_typo(lexicon::get(l), w) {
+                        return pick(&with_case(&f, cased), l, SHORT_TYPO);
+                    }
+                }
+            }
         } else {
             if typed_script(core) == Some(back) && letters >= 3 && known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
@@ -774,6 +829,9 @@ impl Engine {
         if full.as_ref().is_some_and(|v| matches!(v.reason, USER_WORD | MAIN_WORD | BACKUP_WORD)) {
             return full;
         }
+        if full.as_ref().is_some_and(|v| v.reason == SHORT_TYPO) && keys.len() - lead - trail < 3 {
+            return full;
+        }
         let chars: Vec<char> = shown.chars().collect();
         let cuts = [(0, trail), (lead, 0), (lead, trail)];
         let mut fallback = None;
@@ -798,7 +856,7 @@ impl Engine {
                 fallback = Some(v);
             }
         }
-        fallback.or(full.filter(|v| v.reason == LAYOUT_SWITCH))
+        fallback.or(full.filter(|v| v.reason == LAYOUT_SWITCH || v.reason == SHORT_TYPO))
     }
 
     fn finish(&mut self, b: char, swallowed: bool) -> Option<Replacement> {
@@ -842,7 +900,7 @@ impl Engine {
         let out = if plain { b } else { read(bs, punct_lang) };
         let typed: String = keys.iter().map(|s| s.c).collect();
         let back = layout::detect_script(&typed).unwrap_or(first);
-        let fix = (text != typed).then(|| Fix { typed: typed.clone(), typed_boundary: b.to_string(), back, typo: reason == Some(TYPO_FIX) });
+        let fix = (text != typed).then(|| Fix { typed: typed.clone(), typed_boundary: b.to_string(), back, typo: reason == Some(TYPO_FIX) || reason == Some(SHORT_TYPO) });
         let target = self.options.preferred_lang.unwrap_or(lang);
         let rep = if text != shown || out != b {
             self.os = Some(target);

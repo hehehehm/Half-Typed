@@ -959,6 +959,12 @@ fn flush() {
                 }
                 true
             }
+            Command::AddSelectedWord => {
+                if unsafe { AXIsProcessTrusted() } {
+                    crate::selection::spawn_add_word(MacKeys);
+                }
+                true
+            }
             Command::SummonGui => {
                 crate::platform::spawn_settings_gui_vault_popup();
                 true

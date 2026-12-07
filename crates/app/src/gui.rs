@@ -116,6 +116,7 @@ enum HotkeySlot {
     Summon,
     Undo,
     Pause,
+    Dict,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -732,6 +733,7 @@ impl App {
             HotkeySlot::Summon => self.cfg.summon_hotkey,
             HotkeySlot::Undo => self.cfg.undo_key,
             HotkeySlot::Pause => self.cfg.pause_hotkey.unwrap_or(Hotkey::Pause),
+            HotkeySlot::Dict => self.cfg.dict_hotkey.unwrap_or(Hotkey::Pause),
         };
         let t = st::cur(ui);
         let capturing = self.capturing_hotkey == Some(slot);
@@ -795,6 +797,7 @@ impl App {
                     self.cfg.undo_hotkey = h;
                 }
                 HotkeySlot::Pause => self.cfg.pause_hotkey = Some(h),
+                HotkeySlot::Dict => self.cfg.dict_hotkey = Some(h),
             }
             self.save();
         }
@@ -1480,6 +1483,7 @@ impl App {
                         self.cfg.undo_hotkey = hk;
                     }
                     HotkeySlot::Pause => self.cfg.pause_hotkey = Some(hk),
+                    HotkeySlot::Dict => self.cfg.dict_hotkey = Some(hk),
                 }
                 self.capturing_hotkey = None;
                 self.save();

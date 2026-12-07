@@ -1164,6 +1164,7 @@ impl crate::gui::App {
                 HotkeySlot::Summon => super::summon_label().to_string(),
                 HotkeySlot::Undo => self.cfg.undo_key.to_string(),
                 HotkeySlot::Pause => self.cfg.pause_hotkey.map(|h| h.to_string()).unwrap_or_else(|| "не задана".into()),
+                HotkeySlot::Dict => self.cfg.dict_hotkey.map(|h| h.to_string()).unwrap_or_else(|| "не задана".into()),
             };
             let shown = if capturing { "нажмите сочетание…".to_string() } else { text };
             let tr = annotation(ui, Pos2::new(c.x + m.r(22.0), c.y), Side::R, &format!("{lab}\n{shown}"), small, m.r(10.0), if capturing { PING } else { ink.pale }, ink);
@@ -1184,6 +1185,7 @@ impl crate::gui::App {
                         }
                         HotkeySlot::Undo => self.cfg.undo_key = hk,
                         HotkeySlot::Pause => self.cfg.pause_hotkey = Some(hk),
+                        HotkeySlot::Dict => self.cfg.dict_hotkey = Some(hk),
                     }
                     self.capturing_hotkey = None;
                     save = true;

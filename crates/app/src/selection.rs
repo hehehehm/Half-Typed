@@ -30,6 +30,60 @@ pub fn spawn<K: Keys>(keys: K) {
     });
 }
 
+pub fn spawn_add_word<K: Keys>(keys: K) {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| add_word(&keys)));
+        match r {
+            Ok(Err(e)) => {
+                log::warn!("add word: {e}");
+                crate::overlay::show_text(&format!("Словарь: {e}"));
+            }
+            Err(_) => log::warn!("add word panicked"),
+            Ok(Ok(w)) => crate::overlay::show_text(&format!("Добавлено в словарь: {w}")),
+        }
+        BUSY.store(false, Ordering::SeqCst);
+    });
+}
+
+pub fn pick_word(text: &str) -> Option<String> {
+    let w = text.trim().trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'');
+    if w.is_empty() || w.chars().any(char::is_whitespace) || w.chars().count() > 40 {
+        return None;
+    }
+    Some(w.to_string())
+}
+
+fn add_word(keys: &impl Keys) -> Result<String, String> {
+    if !wait_modifiers_released(keys) {
+        return Err("отпустите клавиши".into());
+    }
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    let saved = cb.get_text().ok();
+    let text = copy_text(&mut cb, keys).filter(|s| !looks_like_line_copy(s));
+    match &saved {
+        Some(s) => {
+            let _ = cb.set_text(s.clone());
+        }
+        None => {
+            let _ = cb.clear();
+        }
+    }
+    let word = text.as_deref().and_then(pick_word).ok_or_else(|| "выделите одно слово".to_string())?;
+    layout_keeper_core::userdict::classify(&word).map_err(|e| e.message_ru().to_string())?;
+    let path = layout_keeper_core::Config::default_path();
+    let mut cfg = layout_keeper_core::Config::load_or_create(&path).map_err(|e| e.to_string())?;
+    if layout_keeper_core::userdict::contains_word(&cfg.custom_words, &word) {
+        return Ok(word);
+    }
+    cfg.custom_words.push(word.clone());
+    cfg.never_correct.retain(|w| w.to_lowercase() != word.to_lowercase());
+    cfg.save(&path).map_err(|e| e.to_string())?;
+    Ok(word)
+}
+
 fn wait_modifiers_released(keys: &impl Keys) -> bool {
     let t = Instant::now();
     while keys.modifiers_held() {
@@ -94,4 +148,17 @@ fn run(keys: &impl Keys) -> Result<(), String> {
     keys.done(target);
     log::debug!("converted selection of {} chars to {target}", text.chars().count());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_word;
+
+    #[test]
+    fn picks_single_word() {
+        assert_eq!(pick_word("  Привет, ").as_deref(), Some("Привет"));
+        assert_eq!(pick_word("kubectl").as_deref(), Some("kubectl"));
+        assert_eq!(pick_word("two words"), None);
+        assert_eq!(pick_word("  "), None);
+    }
 }

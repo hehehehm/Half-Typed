@@ -3,7 +3,7 @@ use crate::app_id::is_hidden_app;
 use layout_keeper_core::config::exe_name;
 use crate::picker::{Kind as PickKind, Offer, Press};
 use layout_keeper_core::candidates;
-use layout_keeper_core::{Config, Engine, Hotkey, HotkeyCode, Key, Lang, PickMode, Replacement};
+use layout_keeper_core::{Config, Engine, ExceptionMode, Hotkey, HotkeyCode, Key, Lang, PickMode, Replacement};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -278,12 +278,31 @@ impl Controller {
         self.engine.current_len()
     }
 
+    pub fn active_exception_mode(&self) -> Option<ExceptionMode> {
+        let a = self.app.as_deref()?;
+        if is_own_app(a) {
+            return Some(ExceptionMode::All);
+        }
+        self.config.exception_mode(a)
+    }
+
     pub fn active_is_exception(&self) -> bool {
-        self.app.as_deref().is_some_and(|a| is_own_app(a) || self.config.is_exception(a))
+        self.active_exception_mode().is_some()
+    }
+
+    fn correction_allowed(&self) -> bool {
+        self.active_exception_mode().is_none_or(|m| m.corrects())
+    }
+
+    pub fn switching_allowed(&self) -> bool {
+        self.active_exception_mode().is_none_or(|m| m.switches())
     }
 
     fn learn(&mut self, app: &str, lang: Lang) {
         if !self.config.learns_layouts() {
+            return;
+        }
+        if self.config.exception_mode(app).is_some_and(|m| !m.switches()) {
             return;
         }
         if is_hidden_app(app) {
@@ -468,7 +487,7 @@ impl Controller {
             self.refresh_preferred_lang();
             self.layout = layout;
             if let Some(a) = app {
-                if let Some(want) = forced.or_else(|| self.config.layout_for(a)) {
+                if let Some(want) = forced.or_else(|| self.config.layout_for(a)).filter(|_| self.switching_allowed()) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
                     self.enforce = Some(want);
@@ -562,7 +581,7 @@ impl Controller {
             self.save();
             return vec![];
         }
-        if self.active_is_exception() {
+        if self.active_exception_mode() == Some(ExceptionMode::All) {
             self.engine.reset();
             return vec![];
         }
@@ -597,9 +616,17 @@ impl Controller {
             Input::Undo => self.engine.undo_last(self.layout.unwrap_or(Lang::En)),
             Input::Summon | Input::Pause | Input::AddWord => return vec![],
         };
-        let nudge = self.engine.take_layout_nudge();
+        let nudge = self.engine.take_layout_nudge().filter(|_| self.switching_allowed());
         self.save_learned();
+        let auto = matches!(input, Input::Key { .. });
         let rep = rep.and_then(|r| self.guard(r));
+        let rep = if auto && !self.correction_allowed() && rep.is_some() {
+            self.engine.reset();
+            self.typed_here = 0;
+            None
+        } else {
+            rep
+        };
         match rep {
             Some(r) => {
                 self.replacement_pending = true;
@@ -614,7 +641,7 @@ impl Controller {
                 vec![Command::Replace(r)]
             }
             None => {
-                if boundary {
+                if boundary && self.correction_allowed() {
                     self.consider_offer(false);
                 }
                 if let Some(lang) = nudge {
@@ -635,7 +662,7 @@ impl Controller {
 
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn seed(&mut self, left: &str, right: Option<char>) -> bool {
-        if self.own_focus || self.hands_off || self.config.paused || self.active_is_exception() || self.engine.current_len() > 0 {
+        if self.own_focus || self.hands_off || self.config.paused || !self.correction_allowed() || self.engine.current_len() > 0 {
             return false;
         }
         self.refresh_preferred_lang();
@@ -647,7 +674,7 @@ impl Controller {
     pub fn replace_succeeded(&mut self, lang: Lang) {
         self.replacement_pending = false;
         self.expected = None;
-        if self.layout != Some(lang) {
+        if self.layout != Some(lang) && self.switching_allowed() {
             self.self_switch = Some(lang);
             self.apply_since = Some(Instant::now());
         }
@@ -673,6 +700,12 @@ pub fn request_layout(config: &std::path::Path, app: &str, lang: Lang) {
     if std::fs::write(&tmp, body).is_ok() {
         let _ = std::fs::rename(&tmp, &p);
     }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn seed_belongs(left: &str, field: &str) -> bool {
+    let line = left.trim_end_matches(['\r', '\n']).rsplit(['\r', '\n']).next().unwrap_or("");
+    !line.is_empty() && field.contains(line)
 }
 
 pub(crate) fn is_own_app(app: &str) -> bool {
@@ -914,6 +947,14 @@ mod activation_tests {
     }
 
     #[test]
+    fn seed_must_come_from_the_field() {
+        assert!(seed_belongs("hello wor", "hello world"));
+        assert!(!seed_belongs("10:53 PM", ""));
+        assert!(!seed_belongs("10:53 PM", "привет"));
+        assert!(seed_belongs("a\nbc", "a\nbcd"));
+    }
+
+    #[test]
     fn hands_off_expires() {
         let mut c = Controller::new(Config::default(), None);
         c.tick(Some("appa.exe"), Some(Lang::En));
@@ -949,5 +990,73 @@ mod activation_tests {
         assert!(!c.seed("другое", None));
         c.user_switched_layout();
         assert!(!c.seed("прив", None));
+    }
+
+    fn mode_ctl(mode: ExceptionMode) -> Controller {
+        let mut cfg = Config::default();
+        cfg.add_exception_mode("appx.exe", mode);
+        cfg.set_layout("appy.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appx.exe"), Some(Lang::En));
+        c
+    }
+
+    fn typed_cmds(c: &mut Controller, w: &str) -> Vec<Command> {
+        let mut out = Vec::new();
+        for ch in w.chars() {
+            out.extend(c.on_input(Input::Key { key: Key::Char(ch), modifiers: false }));
+        }
+        out.extend(c.on_input(Input::Key { key: Key::Char(' '), modifiers: false }));
+        out
+    }
+
+    #[test]
+    fn mode_all_ignores_everything() {
+        let mut c = mode_ctl(ExceptionMode::All);
+        assert!(typed_cmds(&mut c, "ghbdtn").is_empty());
+        assert!(!c.correction_allowed());
+        assert!(!c.switching_allowed());
+    }
+
+    #[test]
+    fn mode_no_correction_keeps_switching() {
+        let mut c = mode_ctl(ExceptionMode::NoCorrection);
+        assert!(!c.correction_allowed());
+        assert!(c.switching_allowed());
+        let cmds = typed_cmds(&mut c, "ghbdtn");
+        assert!(!cmds.iter().any(|x| matches!(x, Command::Replace(_))));
+    }
+
+    #[test]
+    fn mode_no_switch_keeps_correction() {
+        let mut c = mode_ctl(ExceptionMode::NoSwitch);
+        assert!(c.correction_allowed());
+        assert!(!c.switching_allowed());
+        let cmds = typed_cmds(&mut c, "ghbdtn");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(_))));
+        assert!(!cmds.iter().any(|x| matches!(x, Command::SwitchLayout(_))));
+    }
+
+    #[test]
+    fn no_switch_mode_does_not_apply_saved_layout() {
+        let mut cfg = Config::default();
+        cfg.add_exception_mode("appx.exe", ExceptionMode::NoSwitch);
+        cfg.set_layout("appx.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        let cmds = c.tick(Some("appx.exe"), Some(Lang::En));
+        assert!(!cmds.iter().any(|x| matches!(x, Command::SwitchLayout(_))));
+    }
+
+    #[test]
+    fn no_correction_mode_applies_saved_layout() {
+        let mut cfg = Config::default();
+        cfg.add_exception_mode("appx.exe", ExceptionMode::NoCorrection);
+        cfg.set_layout("appx.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        let cmds = c.tick(Some("appx.exe"), Some(Lang::En));
+        assert!(cmds.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::Ru))));
     }
 }

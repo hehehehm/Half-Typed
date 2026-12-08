@@ -287,6 +287,7 @@ pub fn apply(ctx: &egui::Context, dark: bool, accent: Color32) {
         s.spacing.menu_margin = egui::Margin::same(GAP);
         let mut sc = egui::style::ScrollStyle::thin();
         sc.bar_width = U * 1.5;
+        sc.floating_allocated_width = 0.0;
         s.spacing.scroll = sc;
     });
 }

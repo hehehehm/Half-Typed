@@ -5,9 +5,39 @@ use crate::icons::basename;
 use crate::vault_ui::Edit;
 use eframe::egui::{self, Rounding, Stroke, Vec2};
 use layout_keeper_core::{Boldness, PickMode};
-use layout_keeper_core::{userdict, Lang};
+use layout_keeper_core::{userdict, ExceptionMode, Lang};
 use layout_keeper_core::vault::{Card, Login};
 use zeroize::Zeroizing;
+
+const MODE_OPTS: [(ExceptionMode, &str); 3] = [
+    (ExceptionMode::NoCorrection, "исправление"),
+    (ExceptionMode::NoSwitch, "смену раскладки"),
+    (ExceptionMode::All, "всё"),
+];
+
+pub(super) fn mode_hint(m: ExceptionMode) -> &'static str {
+    match m {
+        ExceptionMode::All => "отключено всё",
+        ExceptionMode::NoCorrection => "исправление отключено, раскладка работает",
+        ExceptionMode::NoSwitch => "смена раскладки отключена, исправление работает",
+    }
+}
+
+pub(super) fn mode_picker(ui: &mut egui::Ui, pal: Palette, current: ExceptionMode) -> Option<ExceptionMode> {
+    ui.label(egui::RichText::new("Отключено:").size(12.0).color(pal.faint));
+    theme::segment_pick(ui, pal, current, &MODE_OPTS)
+}
+
+pub(super) fn mode_links(ui: &mut egui::Ui, pal: Palette) -> Option<ExceptionMode> {
+    let mut out = None;
+    ui.label(egui::RichText::new("Отключить здесь:").size(12.0).color(pal.faint));
+    for (m, lab) in MODE_OPTS {
+        if theme::link(ui, pal, lab).clicked() {
+            out = Some(m);
+        }
+    }
+    out
+}
 
 impl App {
     pub(super) fn apps_v5(&mut self, ui: &mut egui::Ui, pal: Palette, _focus: &Focus) {
@@ -138,19 +168,21 @@ impl App {
                 list.sort_by(|a, b| basename(a).to_lowercase().cmp(&basename(b).to_lowercase()));
                 theme::card(ui, pal, |ui| {
                     theme::card_title(ui, pal, "Исключения", Some(list.len()));
-                    ui.label(egui::RichText::new("В этих программах Typed полностью выключен.").size(12.0).color(pal.mutd));
+                    ui.label(egui::RichText::new("Для каждой программы можно отключить исправление, смену раскладки или всё сразу.").size(12.0).color(pal.mutd));
                     if list.is_empty() {
                         ui.label(egui::RichText::new("Нет исключений.").size(14.0).color(pal.mutd));
                     }
                     let mut drop = None;
+                    let mut set_mode = None;
                     for id in &list {
                         theme::row_sep(ui, pal);
+                        let mode = self.cfg.exception_mode(id).unwrap_or_default();
                         ui.horizontal(|ui| {
                             app_badge(ui, pal, id);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.label(egui::RichText::new(basename(id)).size(14.0).monospace().color(pal.ink));
-                                ui.label(egui::RichText::new("всё отключено").size(11.5).color(pal.faint));
+                                ui.label(egui::RichText::new(mode_hint(mode)).size(11.5).color(pal.faint));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if theme::secondary(ui, pal, "Вернуть").clicked() {
@@ -158,6 +190,17 @@ impl App {
                                 }
                             });
                         });
+                        ui.horizontal(|ui| {
+                            ui.add_space(40.0);
+                            if let Some(m) = mode_picker(ui, pal, mode) {
+                                set_mode = Some((id.clone(), m));
+                            }
+                        });
+                    }
+                    if let Some((id, m)) = set_mode {
+                        if self.cfg.set_exception_mode(&id, m) {
+                            changed = true;
+                        }
                     }
                     if let Some(id) = drop {
                         self.remember_deleted_exception(&id);

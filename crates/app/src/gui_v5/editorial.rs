@@ -245,7 +245,8 @@ impl App {
         }
         let saved = app.as_deref().and_then(|a| self.cfg.layout_for(a));
         let lang = saved.or(focus.layout).or(if app.is_some() { Some(Lang::Ru) } else { None });
-        let excluded = app.as_deref().map(|a| self.cfg.is_exception(a)).unwrap_or(false);
+        let exc_mode = app.as_deref().and_then(|a| self.cfg.exception_mode(a));
+        let excluded = exc_mode.is_some();
         let name = app.as_deref().map(crate::icons::basename).unwrap_or("—").to_owned();
         ui.add_space(8.0);
         ui.horizontal_top(|ui| {
@@ -264,8 +265,12 @@ impl App {
                 ui.add(egui::Label::new(egui::RichText::new(&name).font(theme::mono_b(19.0)).color(pal.ink)).truncate());
                 let sub = if app.is_none() {
                     "Программа ещё не определена"
-                } else if excluded {
-                    "Исключение: Typed здесь не работает"
+                } else if let Some(m) = exc_mode {
+                    match m {
+                        layout_keeper_core::ExceptionMode::All => "Исключение: Typed здесь не работает",
+                        layout_keeper_core::ExceptionMode::NoCorrection => "Исключение: исправление отключено",
+                        layout_keeper_core::ExceptionMode::NoSwitch => "Исключение: смена раскладки отключена",
+                    }
                 } else if saved.is_some() {
                     "Раскладка запомнена для этой программы"
                 } else {
@@ -281,7 +286,9 @@ impl App {
                         if let Some(pick) = theme::text_pick(ui, pal, cur, &[(Some(Lang::Ru), "RU"), (Some(Lang::En), "EN"), (None, "Авто")], 14.0) {
                             match pick {
                                 Some(l) => {
-                                    self.cfg.remove_exception(&id);
+                                    if !exc_mode.is_some_and(|m| m.switches()) {
+                                        self.cfg.remove_exception(&id);
+                                    }
                                     self.cfg.set_layout(&id, l);
                                     crate::controller::request_layout(&self.path, &id, l);
                                 }
@@ -295,6 +302,38 @@ impl App {
                         ui.label(egui::RichText::new("—").size(14.0).color(pal.faint));
                     }
                 });
+                if let Some(id) = app.clone() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.label(egui::RichText::new(if excluded { "Отключено:" } else { "Отключить здесь:" }).size(14.0).color(pal.mutd));
+                        let opts = [
+                            (layout_keeper_core::ExceptionMode::NoCorrection, "исправление"),
+                            (layout_keeper_core::ExceptionMode::NoSwitch, "смену раскладки"),
+                            (layout_keeper_core::ExceptionMode::All, "всё"),
+                        ];
+                        match exc_mode {
+                            Some(cur) => {
+                                if let Some(m) = theme::text_pick(ui, pal, cur, &opts, 14.0) {
+                                    if self.cfg.set_exception_mode(&id, m) {
+                                        save = true;
+                                    }
+                                }
+                                if ui.add(egui::Label::new(egui::RichText::new("Включить").size(14.0).color(pal.mutd)).sense(egui::Sense::click())).clicked() {
+                                    self.cfg.remove_exception(&id);
+                                    save = true;
+                                }
+                            }
+                            None => {
+                                for (m, lab) in opts {
+                                    if ui.add(egui::Label::new(egui::RichText::new(lab).size(14.0).color(pal.ink)).sense(egui::Sense::click())).clicked() {
+                                        self.cfg.add_exception_mode(&id, m);
+                                        save = true;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
             });
         });
         ui.add_space(6.0);

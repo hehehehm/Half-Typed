@@ -813,7 +813,7 @@ impl crate::gui::App {
                 gyre(&p, c, m.r(30.0), lk, i == 0 && !exceptions, mag, silver, ink.light);
                 pole(&p, c, m.r(4.5), if i == 0 && !exceptions { mag } else { silver }, i == 0 && !exceptions, ink.light);
                 let tag = if exceptions {
-                    format!("{}  ·  исключение", crate::icons::basename(id))
+                    format!("{}  ·  {}", crate::icons::basename(id), self.cfg.exception_mode(id).unwrap_or_default().short())
                 } else {
                     format!("{}{}", if i == 0 { "сейчас · " } else { "" }, crate::icons::basename(id))
                 };

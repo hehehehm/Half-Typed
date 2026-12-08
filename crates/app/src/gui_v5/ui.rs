@@ -18,8 +18,8 @@ impl App {
         self.pull_corrections();
         if self.vault_popup {
             theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial());
-            let pal = Palette::editorial();
+        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
+            let pal = Palette::editorial(self.cfg.light_theme);
             let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
             let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
             let content_h = egui::CentralPanel::default()
@@ -47,8 +47,8 @@ impl App {
         }
         if self.panel_only {
             theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial());
-            let pal = Palette::editorial();
+        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
+            let pal = Palette::editorial(self.cfg.light_theme);
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::none()
@@ -73,8 +73,8 @@ impl App {
         self.catalog.poll(ctx);
         self.expire_pending_delete(ctx);
         theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial());
-        let pal = Palette::editorial();
+        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
+        let pal = Palette::editorial(self.cfg.light_theme);
         if self.welcome_open {
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(24.0)))

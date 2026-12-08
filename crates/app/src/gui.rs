@@ -1694,7 +1694,7 @@ fn lang_name(l: Lang) -> &'static str {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        v5::Palette::editorial().bg.to_normalized_gamma_f32()
+        v5::Palette::editorial(self.cfg.light_theme).bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

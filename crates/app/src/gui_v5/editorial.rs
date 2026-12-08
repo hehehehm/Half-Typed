@@ -18,7 +18,7 @@ enum Spot {
 }
 
 pub fn visuals(ctx: &egui::Context, pal: Palette) {
-    let mut v = egui::Visuals::light();
+    let mut v = if pal.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = pal.bg;
     v.window_fill = pal.bg;
     v.extreme_bg_color = pal.bg;
@@ -28,7 +28,7 @@ pub fn visuals(ctx: &egui::Context, pal: Palette) {
     v.window_stroke = Stroke::new(1.0, pal.line);
     v.window_rounding = egui::Rounding::same(2.0);
     v.menu_rounding = egui::Rounding::same(2.0);
-    v.selection.bg_fill = Color32::from_rgb(208, 216, 250);
+    v.selection.bg_fill = if pal.dark { Color32::from_rgb(52, 66, 138) } else { Color32::from_rgb(208, 216, 250) };
     v.selection.stroke = Stroke::new(1.0, pal.acc);
     v.hyperlink_color = pal.acc;
     v.override_text_color = Some(pal.ink);
@@ -83,7 +83,7 @@ impl App {
     }
 
     pub(super) fn editorial_shell(&mut self, ctx: &egui::Context, focus: &Focus) -> Option<Tab> {
-        let pal = Palette::editorial();
+        let pal = Palette::editorial(self.cfg.light_theme);
         let mut go = None;
         egui::TopBottomPanel::bottom("ed-tabs")
             .exact_height(BAR_H)
@@ -401,7 +401,7 @@ impl App {
             }
             let an = text(ui, &c.app, theme::mono(12.5), pal.faint);
             p.galley(Pos2::new(r.right() - an.size().x, cy - an.size().y / 2.0), an, pal.faint);
-            ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, Color32::from_rgb(238, 236, 230)));
+            ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, pal.line));
         }
         if save {
             self.save();

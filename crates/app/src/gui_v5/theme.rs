@@ -76,7 +76,32 @@ pub fn sans_b(sz: f32) -> FontId {
 }
 
 impl Palette {
-    pub fn editorial() -> Self {
+    pub fn editorial(light: bool) -> Self {
+        if !light {
+            return Self {
+                bg: Color32::from_rgb(19, 19, 21),
+                side: Color32::from_rgb(19, 19, 21),
+                card: Color32::from_rgb(19, 19, 21),
+                line: Color32::from_rgb(46, 46, 51),
+                ink: Color32::from_rgb(236, 235, 230),
+                mutd: Color32::from_rgb(152, 150, 144),
+                muted_bg: Color32::from_rgb(19, 19, 21),
+                acc: Color32::from_rgb(96, 124, 255),
+                acc_soft: Color32::from_rgb(30, 34, 62),
+                ok: Color32::from_rgb(70, 196, 118),
+                ok_soft: Color32::from_rgb(24, 40, 30),
+                warn: Color32::from_rgb(232, 150, 52),
+                warn_soft: Color32::from_rgb(44, 34, 20),
+                on_acc: Color32::WHITE,
+                acc_hover: Color32::from_rgb(126, 150, 255),
+                inset: Color32::from_rgb(27, 27, 30),
+                line2: Color32::from_rgb(78, 78, 84),
+                faint: Color32::from_rgb(104, 103, 108),
+                ru: Color32::from_rgb(236, 235, 230),
+                en: Color32::from_rgb(236, 235, 230),
+                dark: true,
+            };
+        }
         Self {
             bg: Color32::from_rgb(250, 250, 247),
             side: Color32::from_rgb(250, 250, 247),

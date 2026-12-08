@@ -658,7 +658,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
             last_tick = Instant::now();
             d.tick();
             if let Some(t) = &tray {
-                t.set_badge(d.ctl.current_layout(), d.ctl.config.paused, d.ctl.active_is_exception());
+                t.set_badge(d.ctl.current_layout(), d.ctl.config.paused, d.ctl.active_exception_mode());
             }
         }
     }

@@ -324,6 +324,53 @@ impl<'de> Deserialize<'de> for LogoStyle {
 pub const CURRENT_WELCOME_GEN: u32 = 3;
 pub const CURRENT_NOTICE_GEN: u32 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExceptionMode {
+    #[default]
+    All,
+    NoCorrection,
+    NoSwitch,
+}
+
+impl ExceptionMode {
+    pub const ALL: [ExceptionMode; 3] = [ExceptionMode::NoCorrection, ExceptionMode::NoSwitch, ExceptionMode::All];
+
+    pub fn corrects(self) -> bool {
+        self == ExceptionMode::NoSwitch
+    }
+
+    pub fn switches(self) -> bool {
+        self == ExceptionMode::NoCorrection
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExceptionMode::All => "Отключить всё",
+            ExceptionMode::NoCorrection => "Отключить исправление",
+            ExceptionMode::NoSwitch => "Отключить смену раскладки",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            ExceptionMode::All => "всё",
+            ExceptionMode::NoCorrection => "без исправления",
+            ExceptionMode::NoSwitch => "без смены раскладки",
+        }
+    }
+}
+
+fn entry_matches(entry: &str, app_id: &str) -> bool {
+    if entry.is_empty() {
+        return false;
+    }
+    let a = app_id.to_lowercase();
+    let exe = exe_name(app_id);
+    let el = entry.to_lowercase();
+    a.contains(&el) || (!exe.is_empty() && exe_name(entry) == exe)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -335,6 +382,8 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub fix_typos: bool,
     pub exception_apps: Vec<String>,
+    #[serde(default)]
+    pub exception_modes: BTreeMap<String, ExceptionMode>,
     pub hotkey: Hotkey,
     #[serde(default = "default_summon_hotkey")]
     pub summon_hotkey: Hotkey,
@@ -413,6 +462,7 @@ impl Default for Config {
             convert_single_letters: default_convert_single_letters(),
             fix_typos: true,
             exception_apps: default_exceptions(),
+            exception_modes: BTreeMap::new(),
             hotkey: Hotkey::default(),
             summon_hotkey: default_summon_hotkey(),
             skip_urls_emails: true,
@@ -555,15 +605,29 @@ impl Config {
     }
 
     pub fn is_exception(&self, app_id: &str) -> bool {
-        let a = app_id.to_lowercase();
-        let exe = exe_name(app_id);
-        self.exception_apps.iter().any(|e| {
-            if e.is_empty() {
-                return false;
-            }
-            let el = e.to_lowercase();
-            a.contains(&el) || (!exe.is_empty() && exe_name(e) == exe)
-        })
+        self.exception_apps.iter().any(|e| entry_matches(e, app_id))
+    }
+
+    pub fn exception_mode(&self, app_id: &str) -> Option<ExceptionMode> {
+        let e = self.exception_apps.iter().find(|e| entry_matches(e, app_id))?;
+        Some(self.exception_modes.get(&e.to_lowercase()).copied().unwrap_or_default())
+    }
+
+    pub fn set_exception_mode(&mut self, app_id: &str, mode: ExceptionMode) -> bool {
+        let Some(e) = self.exception_apps.iter().find(|e| entry_matches(e, app_id)).cloned() else {
+            return false;
+        };
+        let key = e.to_lowercase();
+        if mode == ExceptionMode::All {
+            return self.exception_modes.remove(&key).is_some();
+        }
+        self.exception_modes.insert(key, mode) != Some(mode)
+    }
+
+    pub fn add_exception_mode(&mut self, app_id: &str, mode: ExceptionMode) -> bool {
+        let added = self.add_exception(app_id);
+        let set = self.set_exception_mode(app_id, mode);
+        added || set
     }
 
     pub fn layout_for(&self, app_id: &str) -> Option<Lang> {
@@ -699,7 +763,13 @@ impl Config {
         self.exception_apps.retain(|e| {
             e.to_lowercase() != id && (exe.is_empty() || exe_name(e) != exe)
         });
+        self.prune_modes();
         self.exception_apps.len() != before
+    }
+
+    fn prune_modes(&mut self) {
+        let keep: Vec<String> = self.exception_apps.iter().map(|e| e.to_lowercase()).collect();
+        self.exception_modes.retain(|k, m| *m != ExceptionMode::All && keep.contains(k));
     }
 
     pub fn dedupe_app_lists(&mut self) {
@@ -752,8 +822,17 @@ impl Config {
                 (!exe.is_empty() && exe_name(e) == exe) || e.eq_ignore_ascii_case(k)
             })
         });
+        let old_modes = std::mem::take(&mut self.exception_modes);
         self.apps = apps;
         self.exception_apps = exceptions;
+        for (k, m) in old_modes {
+            if m == ExceptionMode::All {
+                continue;
+            }
+            if let Some(e) = self.exception_apps.iter().find(|e| entry_matches(e, &k)).cloned() {
+                self.exception_modes.entry(e.to_lowercase()).or_insert(m);
+            }
+        }
     }
 
     pub fn launch_count(&self, app_id: &str) -> u32 {
@@ -900,4 +979,28 @@ pub fn storage_app_id(id: &str) -> String {
 
 pub fn is_path_app_id(id: &str) -> bool {
     is_path_id(id)
+}
+
+#[cfg(test)]
+mod exception_mode_tests {
+    use super::*;
+
+    #[test]
+    fn old_config_entries_mean_all() {
+        let c = Config::from_json(r#"{"exception_apps":["foo.exe"]}"#).unwrap();
+        assert_eq!(c.exception_mode("C:\\x\\foo.exe"), Some(ExceptionMode::All));
+        assert_eq!(c.exception_mode("bar.exe"), None);
+    }
+
+    #[test]
+    fn modes_roundtrip_and_follow_removal() {
+        let mut c = Config::default();
+        c.add_exception_mode("foo.exe", ExceptionMode::NoSwitch);
+        let back = Config::from_json(&c.to_json()).unwrap();
+        assert_eq!(back.exception_mode("foo.exe"), Some(ExceptionMode::NoSwitch));
+        assert!(c.set_exception_mode("foo.exe", ExceptionMode::NoCorrection));
+        assert_eq!(c.exception_mode("foo.exe"), Some(ExceptionMode::NoCorrection));
+        c.remove_exception("foo.exe");
+        assert!(c.exception_modes.is_empty());
+    }
 }

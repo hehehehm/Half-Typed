@@ -34,7 +34,7 @@ impl TrayHandle {
         self.hwnd != 0
     }
 
-    pub fn set_badge(&self, lang: Option<layout_keeper_core::Lang>, paused: bool, excluded: bool) {
+    pub fn set_badge(&self, lang: Option<layout_keeper_core::Lang>, paused: bool, excluded: Option<layout_keeper_core::ExceptionMode>) {
         let b = TrayBadge { lang, paused, excluded };
         if let Ok(mut g) = BADGE.lock() {
             if *g == b {
@@ -99,10 +99,10 @@ static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 pub struct TrayBadge {
     pub lang: Option<layout_keeper_core::Lang>,
     pub paused: bool,
-    pub excluded: bool,
+    pub excluded: Option<layout_keeper_core::ExceptionMode>,
 }
 
-static BADGE: Mutex<TrayBadge> = Mutex::new(TrayBadge { lang: None, paused: false, excluded: false });
+static BADGE: Mutex<TrayBadge> = Mutex::new(TrayBadge { lang: None, paused: false, excluded: None });
 
 fn glyph(ch: u8) -> [u8; 7] {
     match ch {
@@ -158,17 +158,36 @@ pub fn plaque_png(badge: TrayBadge) -> Vec<u8> {
             }
         }
     }
-    if badge.excluded {
-        for i in 4..28 {
-            for t in 0..2 {
-                let x = i;
-                let y = i + t;
-                if y < 32 {
-                    let o = ((y * n + x) * 4) as usize;
-                    rgba[o..o + 4].copy_from_slice(&[200, 80, 80, 255]);
+    let red = [200, 80, 80, 255];
+    let mut put = |x: usize, y: usize| {
+        if x < 32 && y < 32 {
+            let o = ((y * n as usize + x) * 4) as usize;
+            rgba[o..o + 4].copy_from_slice(&red);
+        }
+    };
+    match badge.excluded {
+        Some(layout_keeper_core::ExceptionMode::All) => {
+            for i in 4..28 {
+                for t in 0..2 {
+                    put(i, i + t);
                 }
             }
         }
+        Some(layout_keeper_core::ExceptionMode::NoCorrection) => {
+            for x in 4..28 {
+                for y in 28..30 {
+                    put(x, y);
+                }
+            }
+        }
+        Some(layout_keeper_core::ExceptionMode::NoSwitch) => {
+            for x in 24..30 {
+                for y in 2..8 {
+                    put(x, y);
+                }
+            }
+        }
+        None => {}
     }
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, n, n);
@@ -181,7 +200,7 @@ pub fn plaque_png(badge: TrayBadge) -> Vec<u8> {
 }
 
 fn current_plaque() -> Vec<u8> {
-    let b = BADGE.lock().ok().map(|g| *g).unwrap_or(TrayBadge { lang: None, paused: false, excluded: false });
+    let b = BADGE.lock().ok().map(|g| *g).unwrap_or(TrayBadge { lang: None, paused: false, excluded: None });
     plaque_png(b)
 }
 

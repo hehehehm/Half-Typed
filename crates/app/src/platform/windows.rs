@@ -420,7 +420,7 @@ fn key_input(vk: u16, scan: u16, flags: u32) -> INPUT {
     }
 }
 
-fn replace(r: &Replacement) -> Result<(), String> {
+fn replace(r: &Replacement, allow_switch: bool) -> Result<(), String> {
     const MODS: [u16; 8] = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
     let held = MODS.map(key_down);
     STATE.with(|s| {
@@ -462,7 +462,7 @@ fn replace(r: &Replacement) -> Result<(), String> {
     }
     let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
     let complete = sent as usize == inputs.len();
-    if complete { switch_layout(r.target); }
+    if complete && allow_switch { switch_layout(r.target); }
     let physical = STATE.with(|s| s.borrow().as_ref().map(|st| [st.lshift, st.rshift]).unwrap_or([held[0], held[1]]));
     let restore: Vec<INPUT> = [VK_LSHIFT, VK_RSHIFT].into_iter().zip([held[0], held[1]]).zip(physical)
         .filter_map(|((vk, was_down), still_down)| {
@@ -946,7 +946,7 @@ fn flush() {
     for c in cmds {
         let ok = match &c {
             Command::SwitchLayout(l) => switch_layout(*l),
-            Command::Replace(r) => match replace(r) {
+            Command::Replace(r) => match replace(r, STATE.with(|s| s.borrow().as_ref().map(|st| st.ctl.switching_allowed()).unwrap_or(true))) {
                 Ok(()) => {
                     STATE.with(|s| {
                         if let Some(st) = s.borrow_mut().as_mut() {
@@ -1361,7 +1361,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                     if let Some(t) = &tray {
                         STATE.with(|s| {
                             if let Some(st) = s.borrow().as_ref() {
-                                t.set_badge(st.ctl.current_layout(), st.ctl.config.paused, st.ctl.active_is_exception());
+                                t.set_badge(st.ctl.current_layout(), st.ctl.config.paused, st.ctl.active_exception_mode());
                             }
                         });
                     }

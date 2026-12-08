@@ -153,6 +153,8 @@ fn spawn_worker() {
 
 type GetOut = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
 type GetText = unsafe extern "system" fn(*mut c_void, i32, *mut *mut u16) -> i32;
+type CompareEnds = unsafe extern "system" fn(*mut c_void, i32, *mut c_void, i32, *mut i32) -> i32;
+type MoveToRange = unsafe extern "system" fn(*mut c_void, i32, *mut c_void, i32) -> i32;
 type MoveBy = unsafe extern "system" fn(*mut c_void, i32, i32, i32, *mut i32) -> i32;
 
 const UIA_TEXT_PATTERN: i32 = 10014;
@@ -178,16 +180,27 @@ unsafe fn caret_context(uia: *mut c_void, at_end: bool) -> Option<(String, Optio
     let get_pat: GetPattern = std::mem::transmute(slot(el, 16));
     let mut tp: *mut c_void = ptr::null_mut();
     if get_pat(el, UIA_TEXT_PATTERN, &mut tp) < 0 || tp.is_null() {
-        let value = if at_end { pattern_value(el) } else { String::new() };
+        let value = if at_end { pattern_value(el).unwrap_or_default() } else { String::new() };
         release(el);
         return (!value.is_empty()).then_some((value, None));
     }
+    let field = pattern_value(el);
     release(el);
+    if field.as_deref().is_some_and(|f| f.is_empty()) {
+        release(tp);
+        return None;
+    }
+    let get_doc: GetOut = std::mem::transmute(slot(tp, 7));
+    let mut doc: *mut c_void = ptr::null_mut();
+    let _ = get_doc(tp, &mut doc);
     let get_sel: GetOut = std::mem::transmute(slot(tp, 5));
     let mut arr: *mut c_void = ptr::null_mut();
     let hr = get_sel(tp, &mut arr);
     release(tp);
     if hr < 0 || arr.is_null() {
+        if !doc.is_null() {
+            release(doc);
+        }
         return None;
     }
     let len_fn: ArrLen = std::mem::transmute(slot(arr, 3));
@@ -202,6 +215,9 @@ unsafe fn caret_context(uia: *mut c_void, at_end: bool) -> Option<(String, Optio
     release(arr);
     if !range_text(range, 4).is_empty() {
         release(range);
+        if !doc.is_null() {
+            release(doc);
+        }
         return None;
     }
     let clone: GetOut = std::mem::transmute(slot(range, 3));
@@ -210,8 +226,25 @@ unsafe fn caret_context(uia: *mut c_void, at_end: bool) -> Option<(String, Optio
     let move_by: MoveBy = std::mem::transmute(slot(range, 14));
     let mut moved = 0i32;
     let _ = move_by(range, 0, 0, -48, &mut moved);
+    if !doc.is_null() {
+        let compare: CompareEnds = std::mem::transmute(slot(range, 5));
+        let mut cmp = 0i32;
+        if compare(range, 0, doc, 0, &mut cmp) >= 0 && cmp < 0 {
+            let to_doc: MoveToRange = std::mem::transmute(slot(range, 15));
+            let _ = to_doc(range, 0, doc, 0);
+        }
+        release(doc);
+    }
     let left = range_text(range, -1);
     release(range);
+    if let Some(f) = field.as_deref() {
+        if !left.is_empty() && !crate::controller::seed_belongs(&left, f) {
+            if !ahead.is_null() {
+                release(ahead);
+            }
+            return None;
+        }
+    }
     let mut right = None;
     if !ahead.is_null() {
         let move_ahead: MoveBy = std::mem::transmute(slot(ahead, 14));
@@ -347,7 +380,7 @@ unsafe fn address_from(uia: *mut c_void, hwnd: *mut c_void) -> Option<String> {
         let aid = prop_str(el, UIA_AUTOMATION_ID);
         let mut value = prop_str(el, UIA_VALUE);
         if value.is_empty() {
-            value = pattern_value(el);
+            value = pattern_value(el).unwrap_or_default();
         }
         let score = bar_score(&name, &class, &aid);
         if score > 0 {
@@ -389,20 +422,20 @@ unsafe fn prop_str(el: *mut c_void, id: i32) -> String {
     take_bstr(v.val as *const u16)
 }
 
-unsafe fn pattern_value(el: *mut c_void) -> String {
+unsafe fn pattern_value(el: *mut c_void) -> Option<String> {
     let get_pat: GetPattern = std::mem::transmute(slot(el, 16));
     let mut pat: *mut c_void = ptr::null_mut();
     if get_pat(el, UIA_VALUE_PATTERN, &mut pat) < 0 || pat.is_null() {
-        return String::new();
+        return None;
     }
     let get_val: GetBstr = std::mem::transmute(slot(pat, 4));
     let mut b: *mut u16 = ptr::null_mut();
     let hr = get_val(pat, &mut b);
     release(pat);
     if hr < 0 || b.is_null() {
-        return String::new();
+        return None;
     }
-    take_bstr(b)
+    Some(take_bstr(b))
 }
 
 unsafe fn take_bstr(b: *const u16) -> String {

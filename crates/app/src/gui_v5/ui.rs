@@ -277,7 +277,8 @@ impl App {
         }
         let name = focus.app.as_deref().map(crate::icons::basename).unwrap_or("—").to_owned();
         let remembered = focus.app.as_deref().and_then(|a| self.cfg.layout_for(a)).is_some();
-        let excluded = focus.app.as_deref().map(|a| self.cfg.is_exception(a)).unwrap_or(false);
+        let exc_mode = focus.app.as_deref().and_then(|a| self.cfg.exception_mode(a));
+        let excluded = exc_mode.is_some();
         let paused = self.cfg.paused;
         theme::card(ui, pal, |ui| {
             ui.horizontal_top(|ui| {
@@ -306,8 +307,12 @@ impl App {
                     ui.add_space(8.0);
                     super::v17::caption(ui, pal, "Сейчас активно");
                     ui.add(egui::Label::new(egui::RichText::new(&name).size(21.0).monospace().color(pal.ink)).truncate());
-                    let sub = if excluded {
-                        "Исключение: Typed здесь не работает"
+                    let sub = if let Some(m) = exc_mode {
+                        match m {
+                            layout_keeper_core::ExceptionMode::All => "Исключение: Typed здесь не работает",
+                            layout_keeper_core::ExceptionMode::NoCorrection => "Исключение: исправление отключено",
+                            layout_keeper_core::ExceptionMode::NoSwitch => "Исключение: смена раскладки отключена",
+                        }
                     } else if remembered {
                         "Раскладка запомнена для этой программы"
                     } else {
@@ -325,17 +330,22 @@ impl App {
                                 crate::controller::request_layout(&self.path, &app, pick);
                             }
                         }
-                        ui.add_space(8.0);
-                        let lab = if excluded { "Включить здесь" } else { "Отключить здесь" };
-                        if theme::link(ui, pal, lab).clicked() {
-                            if let Some(app) = focus.app.clone() {
-                                if excluded {
-                                    self.cfg.exception_apps.retain(|e| e.to_lowercase() != app.to_lowercase());
-                                } else {
-                                    self.cfg.add_exception(&app);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let Some(app) = focus.app.clone() else { return };
+                        if let Some(cur) = exc_mode {
+                            if let Some(m) = super::pages::mode_picker(ui, pal, cur) {
+                                if self.cfg.set_exception_mode(&app, m) {
+                                    save = true;
                                 }
+                            }
+                            if theme::link(ui, pal, "Включить здесь").clicked() {
+                                self.cfg.remove_exception(&app);
                                 save = true;
                             }
+                        } else if let Some(m) = super::pages::mode_links(ui, pal) {
+                            self.cfg.add_exception_mode(&app, m);
+                            save = true;
                         }
                     });
                 });
@@ -1541,11 +1551,23 @@ impl App {
                 ui.label(egui::RichText::new("запомнено").size(12.0).color(pal.mutd));
             }
         });
-        if theme::link(ui, pal, "Отключить в этой программе").clicked() {
-            if let Some(app) = focus.app.clone() {
-                self.cfg.add_exception(&app);
-                self.save();
-            }
+        if let Some(app) = focus.app.clone() {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(cur) = self.cfg.exception_mode(&app) {
+                    if let Some(m) = super::pages::mode_picker(ui, pal, cur) {
+                        if self.cfg.set_exception_mode(&app, m) {
+                            self.save();
+                        }
+                    }
+                    if theme::link(ui, pal, "Включить").clicked() {
+                        self.cfg.remove_exception(&app);
+                        self.save();
+                    }
+                } else if let Some(m) = super::pages::mode_links(ui, pal) {
+                    self.cfg.add_exception_mode(&app, m);
+                    self.save();
+                }
+            });
         }
         ui.separator();
         ui.label(egui::RichText::new("Последние исправления").size(13.0).strong().color(pal.mutd));

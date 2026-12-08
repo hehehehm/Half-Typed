@@ -391,7 +391,10 @@ impl Controller {
                         self.reapply = after.map(|l| (self.app.clone(), l));
                     }
                 }
-                Err(e) => log::warn!("config changed but is invalid, keeping old one: {e}"),
+                Err(e) => {
+                    log::warn!("config changed but is invalid, keeping old one: {e}");
+                    Config::quarantine(&p);
+                }
             }
             self.config_mtime = mtime;
         }

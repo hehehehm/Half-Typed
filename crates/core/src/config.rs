@@ -571,7 +571,21 @@ impl Config {
 
     pub fn load_or_create(path: &Path) -> io::Result<Config> {
         match std::fs::read_to_string(path) {
-            Ok(s) => Self::from_json(&s),
+            Ok(s) => match Self::from_json(&s) {
+                Ok(c) => Ok(c),
+                Err(e) => {
+                    log::error!("config {} is invalid ({e}); keeping a copy as config.bad.json", path.display());
+                    Self::quarantine(path);
+                    let bak = path.with_extension("json.bak");
+                    if let Some(c) = std::fs::read_to_string(&bak).ok().and_then(|b| Self::from_json(&b).ok()) {
+                        log::warn!("restored settings from {}", bak.display());
+                        return Ok(c);
+                    }
+                    let mut c = Config::default();
+                    c.notice_gen = CURRENT_NOTICE_GEN;
+                    Ok(c)
+                }
+            },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let mut c = Config::default();
                 c.notice_gen = CURRENT_NOTICE_GEN;
@@ -579,6 +593,22 @@ impl Config {
                 Ok(c)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    pub fn quarantine(path: &Path) {
+        let bad = path.with_file_name("config.bad.json");
+        let target = if bad.exists() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            path.with_file_name(format!("config.bad.{stamp}.json"))
+        } else {
+            bad
+        };
+        if let Err(e) = std::fs::copy(path, &target) {
+            log::error!("cannot back up invalid config to {}: {e}", target.display());
         }
     }
 
@@ -594,14 +624,46 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        use std::io::Write;
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() {
                 std::fs::create_dir_all(dir)?;
             }
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, self.to_json())?;
-        std::fs::rename(&tmp, path)
+        let data = self.to_json();
+        if let Ok(old) = std::fs::read_to_string(path) {
+            if serde_json::from_str::<serde_json::Value>(&old).is_ok() && old != data {
+                let _ = std::fs::write(path.with_extension("json.bak"), old);
+            }
+        }
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(data.as_bytes())?;
+            f.sync_all()?;
+        }
+        let mut renamed = false;
+        for attempt in 0..8u64 {
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => {
+                    renamed = true;
+                    break;
+                }
+                Err(e) => {
+                    log::warn!("config rename attempt {attempt} failed: {e}");
+                    std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+                }
+            }
+        }
+        if !renamed {
+            let r = std::fs::write(path, &data);
+            let _ = std::fs::remove_file(&tmp);
+            r?;
+        }
+        match std::fs::read_to_string(path) {
+            Ok(back) if back == data => Ok(()),
+            _ => std::fs::write(path, &data),
+        }
     }
 
     pub fn is_exception(&self, app_id: &str) -> bool {
@@ -1002,5 +1064,66 @@ mod exception_mode_tests {
         assert_eq!(c.exception_mode("foo.exe"), Some(ExceptionMode::NoCorrection));
         c.remove_exception("foo.exe");
         assert!(c.exception_modes.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod persist_tests {
+    use super::*;
+
+    #[test]
+    fn full_roundtrip_through_disk() {
+        let dir = std::env::temp_dir().join(format!("typed-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut c = Config::load_or_create(&path).unwrap();
+        c.set_layout("C:\\Program Files\\Telegram\\telegram.exe", Lang::Ru);
+        c.set_layout("notepad.exe", Lang::En);
+        c.add_exception_mode("void.exe", ExceptionMode::NoCorrection);
+        c.add_exception_mode("C:\\Games\\game.exe", ExceptionMode::NoSwitch);
+        c.add_exception("all.exe");
+        c.save(&path).unwrap();
+        let back = Config::load_or_create(&path).unwrap();
+        assert_eq!(back.apps, c.apps);
+        assert_eq!(back.exception_apps, c.exception_apps);
+        assert_eq!(back.exception_modes, c.exception_modes);
+        assert_eq!(back.exception_mode("void.exe"), Some(ExceptionMode::NoCorrection));
+        assert_eq!(back.exception_mode("game.exe"), Some(ExceptionMode::NoSwitch));
+        assert_eq!(back.exception_mode("all.exe"), Some(ExceptionMode::All));
+        assert_eq!(back.layout_for("telegram.exe"), Some(Lang::Ru));
+        c.add_exception_mode("second.exe", ExceptionMode::NoCorrection);
+        c.save(&path).unwrap();
+        let again = Config::load_or_create(&path).unwrap();
+        assert_eq!(again.exception_modes, c.exception_modes);
+        assert!(dir.join("config.json.bak").exists());
+        assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+    }
+
+    #[test]
+    fn invalid_file_is_backed_up_not_overwritten_by_defaults() {
+        let dir = std::env::temp_dir().join(format!("typed-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        let c = Config::load_or_create(&path).unwrap();
+        assert!(c.apps.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+        assert_eq!(std::fs::read_to_string(dir.join("config.bad.json")).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn invalid_file_restores_from_backup() {
+        let dir = std::env::temp_dir().join(format!("typed-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut c = Config::default();
+        c.add_exception_mode("void.exe", ExceptionMode::NoCorrection);
+        c.save(&path).unwrap();
+        c.set_layout("a.exe", Lang::Ru);
+        c.save(&path).unwrap();
+        std::fs::write(&path, "garbage").unwrap();
+        let back = Config::load_or_create(&path).unwrap();
+        assert_eq!(back.exception_mode("void.exe"), Some(ExceptionMode::NoCorrection));
     }
 }

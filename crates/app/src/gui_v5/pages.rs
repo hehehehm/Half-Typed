@@ -99,9 +99,11 @@ impl App {
             AppsPane::Programs => {
                 let mut entries: Vec<(String, Lang)> = self.cfg.apps.iter().map(|(k, l)| (k.clone(), *l)).collect();
                 entries.sort_by(|a, b| basename(&a.0).to_lowercase().cmp(&basename(&b.0).to_lowercase()));
-                let (hidden, shown): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(id, _)| crate::app_id::is_hidden_app(id));
+                let (hidden, shown): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(id, _)| self.cfg.is_user_hidden(id) || crate::app_id::is_hidden_app(id));
                 let mut drop = None;
                 let mut set = None;
+                let mut hide: Option<(String, bool)> = None;
+                let user_hidden: Vec<bool> = hidden.iter().map(|(id, _)| self.cfg.is_user_hidden(id)).collect();
                 theme::card(ui, pal, |ui| {
                     theme::card_title(ui, pal, "Программы", Some(shown.len()));
                     ui.label(egui::RichText::new("Раскладка по умолчанию для каждой программы.").size(12.0).color(pal.mutd));
@@ -110,7 +112,7 @@ impl App {
                     }
                     for (id, lang) in &shown {
                         theme::row_sep(ui, pal);
-                        program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать");
+                        program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать", Some(("Скрыть", true)), &mut hide);
                     }
                 });
                 let open_id = ui.id().with("v17-hidden-open");
@@ -127,10 +129,10 @@ impl App {
                             ui.painter().line_segment([c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.0, 0.0)], st);
                             ui.painter().line_segment([c + Vec2::new(2.0, 0.0), c + Vec2::new(-2.0, 4.0)], st);
                         }
-                        ui.label(egui::RichText::new("Системные и автоматические").size(14.5).strong().color(pal.ink));
+                        ui.label(egui::RichText::new("Скрытые и системные").size(14.5).strong().color(pal.ink));
                         ui.label(egui::RichText::new(hidden.len().to_string()).size(13.0).color(pal.faint));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new("Скрыты из основного списка").size(12.0).color(pal.faint));
+                            ui.label(egui::RichText::new("Спрятаны вами или системные").size(12.0).color(pal.faint));
                         });
                     });
                     let hit = ui.interact(r.response.rect, ui.id().with("v17-hidden-hit"), egui::Sense::click());
@@ -146,12 +148,18 @@ impl App {
                             theme::row_sep(ui, pal);
                             ui.label(egui::RichText::new("Нет скрытых программ.").size(13.0).color(pal.faint));
                         }
-                        for (id, lang) in &hidden {
+                        for (i, (id, lang)) in hidden.iter().enumerate() {
                             theme::row_sep(ui, pal);
-                            program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать");
+                            let back = if user_hidden[i] { Some(("Вернуть", false)) } else { None };
+                            program_row(ui, pal, id, *lang, &mut set, &mut drop, "Убрать", back, &mut hide);
                         }
                     }
                 });
+                if let Some((id, h)) = hide {
+                    if self.cfg.set_user_hidden(&id, h) {
+                        changed = true;
+                    }
+                }
                 if let Some(id) = drop {
                     self.remember_deleted_program(&id);
                     self.remove_app_entry(&id);
@@ -403,7 +411,7 @@ impl App {
                     egui::Button::new(egui::RichText::new(shown).color(pal.ink).size(13.0))
                         .fill(pal.muted_bg)
                         .stroke(Stroke::new(1.0, pal.line))
-                        .rounding(Rounding::same(theme::BTN_R)),
+                        .rounding(Rounding::same(theme::btn_r())),
                 );
                 if r.clicked() {
                     self.capturing_hotkey = if capturing { None } else { Some(slot) };
@@ -604,7 +612,7 @@ impl App {
         let _ = state;
     }
 
-    fn submit_vault_lock_form(&mut self) {
+    pub(in crate::gui) fn submit_vault_lock_form(&mut self) {
         use layout_keeper_core::vault::Vault;
         if self.vault.pw1.is_empty() {
             return;
@@ -1226,10 +1234,10 @@ fn app_badge(ui: &mut egui::Ui, pal: Palette, id: &str) {
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(15.0), pal.ink);
 }
 
-fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut Option<(String, Lang)>, drop: &mut Option<String>, remove: &str) {
+fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut Option<(String, Lang)>, drop: &mut Option<String>, remove: &str, toggle: Option<(&str, bool)>, hide: &mut Option<(String, bool)>) {
     ui.horizontal(|ui| {
         app_badge(ui, pal, id);
-        let name_w = (ui.available_width() - 260.0).max(120.0);
+        let name_w = (ui.available_width() - 340.0).max(100.0);
         ui.allocate_ui_with_layout(Vec2::new(name_w, 40.0), egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_min_width(name_w);
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1245,6 +1253,12 @@ fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if theme::muted_link(ui, pal, remove).clicked() {
                 *drop = Some(id.to_owned());
+            }
+            if let Some((label, to)) = toggle {
+                ui.add_space(8.0);
+                if theme::muted_link(ui, pal, label).clicked() {
+                    *hide = Some((id.to_owned(), to));
+                }
             }
         });
     });

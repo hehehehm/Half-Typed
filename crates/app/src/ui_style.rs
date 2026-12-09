@@ -198,6 +198,33 @@ pub fn install_fonts_with(ctx: &egui::Context, primary: Option<egui::FontData>) 
             list.push("Hack".to_owned());
         }
     }
+    for (k, b) in [
+        ("ed-sans", &include_bytes!("../../../assets/plex-sans.ttf")[..]),
+        ("ed-sans-b", &include_bytes!("../../../assets/plex-sans-bold.ttf")[..]),
+        ("ed-serif", &include_bytes!("../../../assets/plex-serif-light.ttf")[..]),
+        ("ed-mono", &include_bytes!("../../../assets/plex-mono.ttf")[..]),
+        ("ed-mono-b", &include_bytes!("../../../assets/plex-mono-bold.ttf")[..]),
+    ] {
+        fonts.font_data.insert(k.to_owned(), egui::FontData::from_static(b));
+    }
+    if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        list.insert(0, "ed-sans".to_owned());
+    }
+    if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        list.insert(0, "ed-mono".to_owned());
+    }
+    let tail: Vec<String> = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    for (fam, head) in [("sans-b", "ed-sans-b"), ("mono-b", "ed-mono-b"), ("mono", "ed-mono")] {
+        let mut v = vec![head.to_owned()];
+        v.extend(tail.iter().cloned());
+        fonts.families.insert(egui::FontFamily::Name(fam.into()), v);
+    }
+    fonts.font_data.insert("cormorant".to_owned(), egui::FontData::from_static(include_bytes!("../../../assets/cormorant.ttf")));
+    let mut serif = vec!["ed-serif".to_owned(), "cormorant".to_owned()];
+    if let Some(list) = fonts.families.get(&egui::FontFamily::Proportional) {
+        serif.extend(list.iter().cloned());
+    }
+    fonts.families.insert(egui::FontFamily::Name("serif".into()), serif);
     ctx.set_fonts(fonts);
 }
 

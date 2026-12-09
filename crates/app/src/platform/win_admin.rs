@@ -245,6 +245,19 @@ pub fn hand_over_to_task(args: &[String]) -> bool {
     }
 }
 
+fn persist_flag(user: &str, on: bool) {
+    if !user.eq_ignore_ascii_case(&current_user()) {
+        return;
+    }
+    let path = layout_keeper_core::Config::default_path();
+    if let Ok(mut c) = layout_keeper_core::Config::load_or_create(&path) {
+        if c.run_as_admin != on {
+            c.run_as_admin = on;
+            let _ = c.save(&path);
+        }
+    }
+}
+
 pub fn helper_main(args: &[String]) -> Result<(), String> {
     let on = match args.get(1).map(String::as_str) {
         Some("on") => true,
@@ -258,6 +271,7 @@ pub fn helper_main(args: &[String]) -> Result<(), String> {
             }
             let user = args.iter().position(|a| a == "--user").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(current_user);
             create_task(&user)?;
+            persist_flag(&user, true);
             return run_task();
         }
         _ => return Err("usage: typed admin-task on|off|refresh|needs-refresh [--user DOMAIN\\name] [--keep <pid>]".into()),
@@ -267,6 +281,7 @@ pub fn helper_main(args: &[String]) -> Result<(), String> {
         let user = opt("--user").unwrap_or_else(current_user);
         let keep: Vec<u32> = opt("--keep").and_then(|p| p.parse().ok()).into_iter().collect();
         create_task(&user)?;
+        persist_flag(&user, true);
         super::windows::stop_daemon_except(&keep);
         run_task()
     } else {

@@ -767,17 +767,19 @@ impl Config {
 
     pub fn is_user_hidden(&self, app_id: &str) -> bool {
         let id = normalize_app_id(app_id);
-        self.hidden_apps.iter().any(|h| *h == id)
+        let exe = exe_name(&id);
+        self.hidden_apps.iter().any(|h| *h == id || (!exe.is_empty() && exe_name(h) == exe))
     }
 
     pub fn set_user_hidden(&mut self, app_id: &str, hidden: bool) -> bool {
         let id = normalize_app_id(app_id);
-        let had = self.hidden_apps.iter().any(|h| *h == id);
+        let exe = exe_name(&id);
+        let had = self.is_user_hidden(&id);
         if hidden && !had {
             self.hidden_apps.push(id);
             true
         } else if !hidden && had {
-            self.hidden_apps.retain(|h| *h != id);
+            self.hidden_apps.retain(|h| *h != id && (exe.is_empty() || exe_name(h) != exe));
             true
         } else {
             false

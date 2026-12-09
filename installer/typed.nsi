@@ -15,8 +15,8 @@ InstallDir "$PROGRAMFILES64\Typed"
 InstallDirRegKey HKLM "Software\Typed" "InstallDir"
 RequestExecutionLevel highest
 SetCompressor /SOLID lzma
-Icon "../../half-typed-src/assets/typed.ico"
-UninstallIcon "../../half-typed-src/assets/typed.ico"
+Icon "../assets/typed.ico"
+UninstallIcon "../assets/typed.ico"
 BrandingText "Typed ${VERSION}"
 
 !include "MUI2.nsh"

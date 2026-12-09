@@ -9,7 +9,7 @@ pub const TOAST_LINK: Color32 = Color32::from_rgb(150, 190, 255);
 pub const TRAY_ICON: Color32 = Color32::from_rgb(60, 120, 240);
 
 pub const SIDE_W: f32 = 200.0;
-pub const WIN: [f32; 2] = [920.0, 620.0];
+pub const WIN: [f32; 2] = [920.0, 650.0];
 pub const WIN_MIN: [f32; 2] = [720.0, 480.0];
 pub const TRAY_SIZE: [f32; 2] = [340.0, 420.0];
 pub const CARD_R: f32 = 10.0;
@@ -47,7 +47,86 @@ pub struct Palette {
     pub dark: bool,
 }
 
+static EDITORIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_editorial(on: bool) {
+    EDITORIAL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn ed() -> bool {
+    EDITORIAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub const ED_ACC: Color32 = Color32::from_rgb(36, 64, 224);
+
+pub fn serif(sz: f32) -> FontId {
+    FontId::new(sz, egui::FontFamily::Name("serif".into()))
+}
+
+pub fn mono(sz: f32) -> FontId {
+    FontId::new(sz, egui::FontFamily::Name("mono".into()))
+}
+
+pub fn mono_b(sz: f32) -> FontId {
+    FontId::new(sz, egui::FontFamily::Name("mono-b".into()))
+}
+
+pub fn sans_b(sz: f32) -> FontId {
+    FontId::new(sz, egui::FontFamily::Name("sans-b".into()))
+}
+
 impl Palette {
+    pub fn editorial(light: bool) -> Self {
+        if !light {
+            return Self {
+                bg: Color32::from_rgb(19, 19, 21),
+                side: Color32::from_rgb(19, 19, 21),
+                card: Color32::from_rgb(19, 19, 21),
+                line: Color32::from_rgb(46, 46, 51),
+                ink: Color32::from_rgb(236, 235, 230),
+                mutd: Color32::from_rgb(152, 150, 144),
+                muted_bg: Color32::from_rgb(19, 19, 21),
+                acc: Color32::from_rgb(96, 124, 255),
+                acc_soft: Color32::from_rgb(30, 34, 62),
+                ok: Color32::from_rgb(70, 196, 118),
+                ok_soft: Color32::from_rgb(24, 40, 30),
+                warn: Color32::from_rgb(232, 150, 52),
+                warn_soft: Color32::from_rgb(44, 34, 20),
+                on_acc: Color32::WHITE,
+                acc_hover: Color32::from_rgb(126, 150, 255),
+                inset: Color32::from_rgb(27, 27, 30),
+                line2: Color32::from_rgb(78, 78, 84),
+                faint: Color32::from_rgb(104, 103, 108),
+                ru: Color32::from_rgb(236, 235, 230),
+                en: Color32::from_rgb(236, 235, 230),
+                dark: true,
+            };
+        }
+        Self {
+            bg: Color32::from_rgb(250, 250, 247),
+            side: Color32::from_rgb(250, 250, 247),
+            card: Color32::from_rgb(250, 250, 247),
+            line: Color32::from_rgb(226, 224, 217),
+            ink: Color32::from_rgb(20, 20, 22),
+            mutd: Color32::from_rgb(122, 120, 114),
+            muted_bg: Color32::from_rgb(250, 250, 247),
+            acc: ED_ACC,
+            acc_soft: Color32::from_rgb(236, 239, 252),
+            ok: Color32::from_rgb(34, 160, 84),
+            ok_soft: Color32::from_rgb(236, 246, 239),
+            warn: Color32::from_rgb(196, 112, 0),
+            warn_soft: Color32::from_rgb(250, 244, 232),
+            on_acc: Color32::WHITE,
+            acc_hover: Color32::from_rgb(26, 48, 190),
+            inset: Color32::from_rgb(250, 250, 247),
+            line2: Color32::from_rgb(200, 198, 190),
+            faint: Color32::from_rgb(168, 166, 159),
+            ru: Color32::from_rgb(20, 20, 22),
+            en: Color32::from_rgb(20, 20, 22),
+            dark: false,
+        }
+    }
+
     pub fn new(light: bool) -> Self {
         if light {
             Self {
@@ -111,8 +190,13 @@ pub fn gap(ui: &mut Ui) {
 }
 
 fn card_frame(pal: Palette) -> egui::Frame {
+    if ed() {
+        return egui::Frame::none().inner_margin(Margin::symmetric(0.0, 18.0));
+    }
+    let fill = if pal.dark { Color32::from_rgba_unmultiplied(14, 14, 22, 120) } else { Color32::from_rgba_unmultiplied(248, 246, 238, 110) };
+    let _ = pal.card;
     egui::Frame::none()
-        .fill(pal.card)
+        .fill(fill)
         .stroke(Stroke::new(1.0, pal.line))
         .rounding(Rounding::same(CARD_R))
         .inner_margin(Margin::same(PAD))
@@ -122,10 +206,15 @@ pub fn card(ui: &mut Ui, pal: Palette, add: impl FnOnce(&mut Ui)) {
     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
     let w = ui.available_width();
     card_frame(pal).show(ui, |ui| {
-        ui.set_width((w - 2.0 * PAD).max(0.0));
+        ui.set_width(if ed() { w } else { (w - 2.0 * PAD).max(0.0) });
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         add(ui);
     });
+    if ed() {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        row_sep(ui, pal);
+        return;
+    }
     gap(ui);
 }
 
@@ -164,7 +253,11 @@ pub fn card_pair(ui: &mut Ui, pal: Palette, salt: &str, mut add: impl FnMut(&mut
 
 pub fn card_title(ui: &mut Ui, pal: Palette, title: &str, count: Option<usize>) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).size(16.0).strong().color(pal.ink));
+        if ed() {
+            ui.label(egui::RichText::new(title).font(serif(26.0)).color(pal.ink));
+        } else {
+            ui.label(egui::RichText::new(title).size(16.0).strong().color(pal.ink));
+        }
         if let Some(n) = count {
             ui.label(egui::RichText::new(n.to_string()).size(14.0).color(pal.mutd));
         }
@@ -197,7 +290,7 @@ pub fn chip(ui: &mut Ui, pal: Palette, text: &str, active: Option<&str>) -> (boo
     let (rect, body) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::click());
     let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(16.0));
     let xresp = ui.interact(xr, ui.id().with(("chip-x", text)), egui::Sense::click());
-    ui.painter().rect(rect, 14.0, pal.muted_bg, Stroke::new(1.0, pal.line));
+    ui.painter().rect(rect, if ed() { 2.0 } else { 14.0 }, pal.muted_bg, Stroke::new(1.0, pal.line));
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, pal.ink);
     let xc = if xresp.hovered() { pal.ink } else { pal.mutd };
     let c = xr.center();
@@ -228,6 +321,19 @@ pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
 }
 
 pub fn primary_w(ui: &mut Ui, pal: Palette, text: &str, w: f32) -> egui::Response {
+    if ed() {
+        let r = ui.add(
+            egui::Button::new(egui::RichText::new(text).color(pal.on_acc).font(sans_b(14.0)))
+                .fill(pal.acc)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(2.0))
+                .min_size(Vec2::new(w, ROW)),
+        );
+        if r.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        return r;
+    }
     let hover_id = ui.next_auto_id();
     let hovered: bool = ui.ctx().data(|d| d.get_temp(hover_id)).unwrap_or(false);
     let r = ui.add(
@@ -249,7 +355,7 @@ pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
         egui::Button::new(egui::RichText::new(text).color(pal.ink).size(14.0))
             .fill(pal.inset)
             .stroke(Stroke::new(1.0, pal.line2))
-            .rounding(Rounding::same(BTN_R))
+            .rounding(Rounding::same(if ed() { 2.0 } else { BTN_R }))
             .min_size(Vec2::new(0.0, ROW)),
     );
     if r.hovered() {
@@ -281,6 +387,9 @@ pub fn segment<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: &mut T, op
 }
 
 pub fn segment_pick<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: T, opts: &[(T, &str)]) -> Option<T> {
+    if ed() {
+        return text_pick(ui, pal, value, opts, 14.0);
+    }
     let pad = 14.0;
     let h = 30.0;
     let galleys: Vec<_> = opts
@@ -403,6 +512,7 @@ pub fn field(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secret: 
 pub fn field_ex(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secret: bool, h: f32, left: f32) -> egui::Response {
     let id = ui.id().with(("v5-field", ui.next_auto_id()));
     let focused = ui.memory(|m| m.has_focus(id));
+    let br = if ed() { 2.0 } else { BTN_R };
     let te = egui::TextEdit::singleline(value)
         .id(id)
         .hint_text(egui::RichText::new(hint).color(pal.mutd))
@@ -416,7 +526,7 @@ pub fn field_ex(ui: &mut Ui, pal: Palette, value: &mut String, hint: &str, secre
     egui::Frame::none()
         .fill(pal.muted_bg)
         .stroke(stroke)
-        .rounding(Rounding::same(BTN_R))
+        .rounding(Rounding::same(br))
         .inner_margin(Margin { left, right: 10.0, top: 4.0, bottom: 4.0 })
         .show(ui, |ui| {
             let iw = (w - left - 10.0).max(20.0);
@@ -533,4 +643,38 @@ pub fn digit_box(ui: &mut Ui, pal: Palette, ch: char, focused: bool) {
     if ch != ' ' && ch != ' ' {
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, ch.to_string(), font(18.0), pal.ink);
     }
+}
+
+pub fn text_pick<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: T, opts: &[(T, &str)], size: f32) -> Option<T> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (v, lab) in opts.iter() {
+            let on = value == *v;
+            let font = if on { sans_b(size) } else { FontId::proportional(size) };
+            let sz = ui.fonts(|f| f.layout_no_wrap((*lab).to_owned(), font.clone(), pal.ink)).size();
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(sz.x, sz.y + 8.0), egui::Sense::click());
+            let fg = if on { pal.acc } else if resp.hovered() { pal.ink } else { pal.mutd };
+            ui.painter().text(r.left_top(), egui::Align2::LEFT_TOP, *lab, font, fg);
+            if on {
+                let y = r.bottom() - 2.0;
+                ui.painter().line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(2.0, pal.acc));
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                picked = Some(*v);
+            }
+        }
+    });
+    picked
+}
+
+pub fn btn_r() -> f32 {
+    if ed() { 2.0 } else { BTN_R }
+}
+
+pub fn card_r() -> f32 {
+    if ed() { 0.0 } else { CARD_R }
 }

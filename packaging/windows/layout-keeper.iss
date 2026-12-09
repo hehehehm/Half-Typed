@@ -39,7 +39,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 russian.DesktopIcon=Создать значок на рабочем столе
 english.DesktopIcon=Create a desktop shortcut
+russian.Admin=Запускать Typed от имени администратора (задача планировщика, один запрос UAC)
 russian.Startup=Запускать Typed при входе в Windows
+english.Admin=Run Typed as administrator (scheduled task, one UAC prompt)
 english.Startup=Start Typed when signing in to Windows
 russian.StartDaemon=Запустить Typed
 english.StartDaemon=Start Typed
@@ -48,6 +50,7 @@ english.OpenSettings=Open Typed
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
+Name: "admin"; Description: "{cm:Admin}"
 Name: "startup"; Description: "{cm:Startup}"
 
 [Files]
@@ -171,10 +174,13 @@ begin
   if CurStep <> ssPostInstall then
     Exit;
   Exe := ExpandConstant('{app}\typed.exe');
-  if not TypedTaskExists then
-    Exit;
-  if Exec(Exe, 'admin-task needs-refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-    ShellExec('runas', Exe, 'admin-task refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if TypedTaskExists then
+  begin
+    if Exec(Exe, 'admin-task needs-refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      ShellExec('runas', Exe, 'admin-task refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end
+  else if WizardIsTaskSelected('admin') then
+    ShellExec('runas', Exe, 'admin-task on', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

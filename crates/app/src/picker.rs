@@ -54,7 +54,7 @@ pub struct Look {
 }
 
 pub fn look() -> Look {
-    Look { bg: 0x191B27, line: 0x3A3F58, ink: 0xE8E6DE, mute: 0xA6AAB8, faint: 0x6E748A, acc: 0xECC448, sel: 0x23263A, radius: 8.0 }
+    Look { bg: 0xFAFAF7, line: 0xE2E0D9, ink: 0x141416, mute: 0x7A7872, faint: 0xA8A69F, acc: 0x2440E0, sel: 0xFAFAF7, radius: 0.0 }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,8 +89,6 @@ pub fn measure(text: &str, face: Face, px: f32) -> f32 {
     }
     w
 }
-
-pub const CLEAR: u32 = 0xFF00_0000;
 
 pub struct Canvas {
     pub w: usize,
@@ -160,7 +158,7 @@ impl Canvas {
         pen - x
     }
 
-    pub fn round(&mut self, r: f32, line: u32) {
+    pub fn round(&mut self, r: f32, outside: u32) {
         if r <= 0.0 {
             return;
         }
@@ -171,11 +169,8 @@ impl Canvas {
                 let cx = if px < r { r } else if px > w - r { w - r } else { continue };
                 let cy = if py < r { r } else if py > h - r { h - r } else { continue };
                 let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-                let i = yy * self.w + xx;
                 if d > r {
-                    self.px[i] = CLEAR;
-                } else if d > r - 1.0 {
-                    self.px[i] = line;
+                    self.px[yy * self.w + xx] = outside;
                 }
             }
         }
@@ -186,12 +181,10 @@ pub const FOOT: &str = "Tab — следующий   Enter — выбрать   
 pub const KEEP: &str = "(оставить как есть)";
 
 pub fn render(o: &Offer, lk: &Look, s: f32) -> Canvas {
-    let mut c = match o.kind {
+    match o.kind {
         Kind::List => render_list(o, lk, s),
         Kind::Bar => render_bar(o, lk, s),
-    };
-    c.round(lk.radius * s, lk.line);
-    c
+    }
 }
 
 fn render_list(o: &Offer, lk: &Look, s: f32) -> Canvas {
@@ -291,19 +284,19 @@ pub fn demo(dir: &std::path::Path, tag: &str) -> Result<(), String> {
         let o = Offer::new(kind, items.clone(), items.len() - 1);
         let pop = render(&o, &lk, s);
         let (bw, bh) = (760usize, 360usize);
-        let mut bgc = Canvas::new(bw, bh, 0x0E0F16);
-        bgc.rect(40.0, 40.0, 680.0, 280.0, 0x1E2030);
-        bgc.frame(40.0, 40.0, 680.0, 280.0, 1.0, 0x2E3246);
-        bgc.rect(40.0, 40.0, 680.0, 34.0, 0x24273A);
-        bgc.text(56.0, 62.0, "Сообщение", Face::Bold, 13.0, 0xC8C6BE);
+        let mut bgc = Canvas::new(bw, bh, 0xE9E9EC);
+        bgc.rect(40.0, 40.0, 680.0, 280.0, 0xFFFFFF);
+        bgc.frame(40.0, 40.0, 680.0, 280.0, 1.0, 0xD0D0D6);
+        bgc.rect(40.0, 40.0, 680.0, 34.0, 0xF4F4F6);
+        bgc.text(56.0, 62.0, "Сообщение", Face::Bold, 13.0, 0x333338);
         let typed = if kind == Kind::Bar { "Пишу Маше: привет " } else { "Пишу Маше: ghbdtn " };
-        let tw = bgc.text(64.0, 116.0, typed, Face::Sans, 17.0, 0xE8E6DE);
-        bgc.rect(64.0 + tw, 98.0, 1.5, 24.0, 0xE8E6DE);
+        let tw = bgc.text(64.0, 116.0, typed, Face::Sans, 17.0, 0x202024);
+        bgc.rect(64.0 + tw, 98.0, 1.5, 24.0, 0x202024);
         let (ox, oy) = (64.0 + measure("Пишу Маше: ", Face::Sans, 17.0) - 6.0, 128.0);
         for yy in 0..pop.h {
             for xx in 0..pop.w {
                 let (tx, ty) = (ox as usize + xx, oy as usize + yy);
-                if tx < bw && ty < bh && pop.px[yy * pop.w + xx] != CLEAR {
+                if tx < bw && ty < bh {
                     bgc.px[ty * bw + tx] = pop.px[yy * pop.w + xx];
                 }
             }
@@ -326,7 +319,7 @@ pub mod win {
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, CreateRoundRectRgn, EndPaint, InvalidateRect, SetWindowRgn, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT,
+        BeginPaint, EndPaint, InvalidateRect, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW, RegisterClassW, SetLayeredWindowAttributes,
@@ -342,11 +335,6 @@ pub mod win {
 
     static SHARED: Mutex<Shared> = Mutex::new(Shared { canvas: None, running: false });
     static VER: AtomicU64 = AtomicU64::new(0);
-    static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-
-    fn scale_now() -> f32 {
-        SCALE.load(Ordering::SeqCst) as f32 / 100.0
-    }
 
     pub struct Spot {
         pub left: i32,
@@ -357,7 +345,6 @@ pub mod win {
     }
 
     pub fn show(o: &Offer, at: &Spot) {
-        SCALE.store((at.scale * 100.0) as u32, Ordering::SeqCst);
         let c = render(o, &look(), at.scale);
         let (w, h) = (c.w as i32, c.h as i32);
         let gap = (4.0 * at.scale) as i32;
@@ -441,10 +428,6 @@ pub mod win {
                     match place {
                         Some((x, y, w, h)) => {
                             SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                            let r = (look().radius * 2.0 * scale_now()) as i32;
-                            if r > 0 {
-                                SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r), 1);
-                            }
                             InvalidateRect(hwnd, ptr::null(), 0);
                         }
                         None => {

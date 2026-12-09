@@ -1,5 +1,5 @@
 
-use crate::app_id::is_hidden_app;
+use crate::app_id::is_ephemeral_app;
 use layout_keeper_core::config::exe_name;
 use crate::picker::{Kind as PickKind, Offer, Press};
 use layout_keeper_core::candidates;
@@ -41,7 +41,8 @@ pub struct Controller {
     own_focus: bool,
     layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
-    config_mtime: Option<SystemTime>,
+    config_text: Option<String>,
+    bad_text: Option<String>,
     last_reload_check: Instant,
     launches_dirty: bool,
     last_launch_save: Instant,
@@ -62,7 +63,7 @@ impl Controller {
         layout_keeper_core::lexicon::warm();
         let engine = Engine::new(config.engine_options());
         let request_stamp = request_path(path.as_deref()).and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
-        let config_mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
+        let config_text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
         Controller {
             config,
             path,
@@ -78,7 +79,8 @@ impl Controller {
             own_focus: false,
             layout_hold: None,
             replacement_pending: false,
-            config_mtime,
+            config_text,
+            bad_text: None,
             last_reload_check: Instant::now(),
             launches_dirty: false,
             last_launch_save: Instant::now(),
@@ -305,7 +307,7 @@ impl Controller {
         if self.config.exception_mode(app).is_some_and(|m| !m.switches()) {
             return;
         }
-        if is_hidden_app(app) {
+        if is_ephemeral_app(app) {
             return;
         }
         self.reload_now();
@@ -325,7 +327,7 @@ impl Controller {
         if let Some(p) = &self.path {
             match self.config.save(p) {
                 Ok(()) => {
-                    self.config_mtime = std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+                    self.config_text = Some(self.config.to_json());
                     self.launches_dirty = false;
                     self.last_launch_save = Instant::now();
                 }
@@ -371,32 +373,37 @@ impl Controller {
 
     fn reload_now(&mut self) {
         let Some(p) = self.path.clone() else { return };
+        let Ok(text) = std::fs::read_to_string(&p) else { return };
+        if self.config_text.as_deref() == Some(text.as_str()) {
+            return;
+        }
         let before = self.app.as_deref().and_then(|a| self.config.layout_for(a));
-        let mtime = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-        if mtime.is_some() && mtime != self.config_mtime {
-            match std::fs::read_to_string(&p).and_then(|s| Config::from_json(&s)) {
-                Ok(mut c) => {
-                    log::info!("config reloaded");
-                    if self.launches_dirty {
-                        for (k, v) in &self.config.app_launches {
-                            let entry = c.app_launches.entry(k.clone()).or_insert(0);
-                            *entry = (*entry).max(*v);
-                        }
-                    }
-                    self.engine.options = c.engine_options();
-                    self.config = c;
-                    self.refresh_preferred_lang();
-                    let after = self.app.as_deref().and_then(|a| self.config.layout_for(a));
-                    if after.is_some() && after != before {
-                        self.reapply = after.map(|l| (self.app.clone(), l));
+        match Config::from_json(&text) {
+            Ok(mut c) => {
+                log::info!("config reloaded");
+                if self.launches_dirty {
+                    for (k, v) in &self.config.app_launches {
+                        let entry = c.app_launches.entry(k.clone()).or_insert(0);
+                        *entry = (*entry).max(*v);
                     }
                 }
-                Err(e) => {
-                    log::warn!("config changed but is invalid, keeping old one: {e}");
-                    Config::quarantine(&p);
+                self.engine.options = c.engine_options();
+                self.config = c;
+                self.config_text = Some(text);
+                self.bad_text = None;
+                self.refresh_preferred_lang();
+                let after = self.app.as_deref().and_then(|a| self.config.layout_for(a));
+                if after.is_some() && after != before {
+                    self.reapply = after.map(|l| (self.app.clone(), l));
                 }
             }
-            self.config_mtime = mtime;
+            Err(e) => {
+                if self.bad_text.as_deref() != Some(text.as_str()) {
+                    log::warn!("config changed but is invalid, keeping old one: {e}");
+                    Config::quarantine(&p);
+                    self.bad_text = Some(text);
+                }
+            }
         }
     }
 
@@ -593,9 +600,7 @@ impl Controller {
         }
         if self.hands_off && matches!(input, Input::Key { .. }) {
             self.engine.reset();
-            if matches!(input, Input::Key { key: Key::Boundary(_), .. }) || matches!(input, Input::Key { key: Key::Char(c), .. } if c.is_whitespace()) {
-                self.hands_off = false;
-            }
+            self.hands_off_since = Some(Instant::now());
             return vec![];
         }
         if self.config.paused && matches!(input, Input::Key { .. }) {
@@ -838,15 +843,14 @@ mod activation_tests {
     }
 
     #[test]
-    fn hands_off_clears_after_next_word() {
+    fn hands_off_holds_while_typing() {
         let mut c = Controller::new(Config::default(), None);
         c.tick(Some("appa.exe"), Some(Lang::En));
         c.user_switched_layout();
         assert!(c.hands_off);
         c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
-        assert!(c.hands_off);
         c.on_input(Input::Key { key: Key::Char(' '), modifiers: false });
-        assert!(!c.hands_off);
+        assert!(c.hands_off);
     }
 
     fn type_word(c: &mut Controller, w: &str) -> Vec<Command> {

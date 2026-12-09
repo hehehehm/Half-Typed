@@ -44,7 +44,7 @@ enum PendingDelete {
     Exception { id: String },
 }
 
-const HOME_INNER: [f32; 2] = [920.0, 620.0];
+const HOME_INNER: [f32; 2] = [920.0, 650.0];
 const SECTION_INNER: [f32; 2] = [920.0, 620.0];
 
 pub(crate) fn hide_window(ctx: &egui::Context) {
@@ -61,7 +61,7 @@ pub(crate) fn show_window(ctx: &egui::Context) {
 struct App {
     path: PathBuf,
     cfg: Config,
-    mtime: Option<SystemTime>,
+    config_text: Option<String>,
     last_check: Instant,
     focus: Arc<Mutex<Focus>>,
     status: String,
@@ -168,7 +168,7 @@ impl App {
     fn save(&mut self) {
         match self.cfg.save(&self.path) {
             Ok(()) => {
-                self.mtime = mtime(&self.path);
+                self.config_text = Some(self.cfg.to_json());
                 self.status.clear();
             }
             Err(e) => self.status = format!("Ошибка: {e}"),
@@ -713,16 +713,17 @@ impl App {
     }
 
     fn maybe_reload(&mut self) {
-        if self.last_check.elapsed() < Duration::from_secs(1) {
+        if self.last_check.elapsed() < Duration::from_millis(250) {
             return;
         }
         self.last_check = Instant::now();
-        let m = mtime(&self.path);
-        if m.is_some() && m != self.mtime {
-            if let Ok(c) = std::fs::read_to_string(&self.path).and_then(|s| Config::from_json(&s)) {
-                self.cfg = c;
-            }
-            self.mtime = m;
+        let Ok(text) = std::fs::read_to_string(&self.path) else { return };
+        if self.config_text.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        if let Ok(c) = Config::from_json(&text) {
+            self.cfg = c;
+            self.config_text = Some(text);
         }
     }
 
@@ -1694,7 +1695,7 @@ fn lang_name(l: Lang) -> &'static str {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        v5::Palette::new(self.cfg.light_theme).bg.to_normalized_gamma_f32()
+        v5::Palette::editorial(self.cfg.light_theme).bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1916,7 +1917,7 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
     let welcome_open = !cfg.hide_welcome || cfg.welcome_gen < layout_keeper_core::config::CURRENT_WELCOME_GEN;
     let logo_index = crate::logos::index(cfg.logo);
     let app = App {
-        mtime: mtime(&path),
+        config_text: std::fs::read_to_string(&path).ok(),
         path,
         cfg,
         last_check: Instant::now(),

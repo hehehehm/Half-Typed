@@ -602,8 +602,10 @@ impl Engine {
             self.shown.pop();
             if self.keys.is_empty() {
                 self.clear_word();
-            } else if self.live == Live::Dead {
-                self.live = Live::Wait;
+            } else {
+                self.live = Live::Dead;
+                self.switched = None;
+                self.tainted = true;
             }
             return None;
         }

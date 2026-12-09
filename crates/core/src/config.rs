@@ -624,46 +624,33 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        use std::io::Write;
-        if let Some(dir) = path.parent() {
-            if !dir.as_os_str().is_empty() {
-                std::fs::create_dir_all(dir)?;
+        write_text(path, &self.to_json())
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    }
+
+    pub fn save_merged(&mut self, path: &Path, synced: &mut serde_json::Value) -> io::Result<String> {
+        let _guard = FileLock::acquire(path);
+        let theirs_text = std::fs::read_to_string(path).ok();
+        let theirs = theirs_text.as_deref().and_then(|t| Config::from_json(t).ok());
+        let mine = self.snapshot();
+        let merged = match &theirs {
+            Some(t) => {
+                let base = if synced.is_null() { t.snapshot() } else { synced.clone() };
+                let v = merge_values(Some(&base), Some(&mine), Some(&t.snapshot())).unwrap_or(mine.clone());
+                Config::from_json(&v.to_string()).unwrap_or_else(|_| self.clone())
             }
+            None => self.clone(),
+        };
+        let text = merged.to_json();
+        if theirs_text.as_deref() != Some(text.as_str()) {
+            write_text(path, &text)?;
         }
-        let data = self.to_json();
-        if let Ok(old) = std::fs::read_to_string(path) {
-            if serde_json::from_str::<serde_json::Value>(&old).is_ok() && old != data {
-                let _ = std::fs::write(path.with_extension("json.bak"), old);
-            }
-        }
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        {
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(data.as_bytes())?;
-            f.sync_all()?;
-        }
-        let mut renamed = false;
-        for attempt in 0..8u64 {
-            match std::fs::rename(&tmp, path) {
-                Ok(()) => {
-                    renamed = true;
-                    break;
-                }
-                Err(e) => {
-                    log::warn!("config rename attempt {attempt} failed: {e}");
-                    std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
-                }
-            }
-        }
-        if !renamed {
-            let r = std::fs::write(path, &data);
-            let _ = std::fs::remove_file(&tmp);
-            r?;
-        }
-        match std::fs::read_to_string(path) {
-            Ok(back) if back == data => Ok(()),
-            _ => std::fs::write(path, &data),
-        }
+        *synced = merged.snapshot();
+        *self = merged;
+        Ok(text)
     }
 
     pub fn is_exception(&self, app_id: &str) -> bool {
@@ -1127,5 +1114,135 @@ mod persist_tests {
         std::fs::write(&path, "garbage").unwrap();
         let back = Config::load_or_create(&path).unwrap();
         assert_eq!(back.exception_mode("void.exe"), Some(ExceptionMode::NoCorrection));
+    }
+}
+
+fn write_text(path: &Path, data: &str) -> io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    if let Ok(old) = std::fs::read_to_string(path) {
+        if serde_json::from_str::<serde_json::Value>(&old).is_ok() && old != data {
+            let _ = std::fs::write(path.with_extension("json.bak"), old);
+        }
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data.as_bytes())?;
+        f.sync_all()?;
+    }
+    let mut renamed = false;
+    for attempt in 0..8u64 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => {
+                renamed = true;
+                break;
+            }
+            Err(e) => {
+                log::warn!("config rename attempt {attempt} failed: {e}");
+                std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+            }
+        }
+    }
+    if !renamed {
+        let r = std::fs::write(path, data);
+        let _ = std::fs::remove_file(&tmp);
+        r?;
+    }
+    match std::fs::read_to_string(path) {
+        Ok(back) if back == data => Ok(()),
+        _ => {
+            std::fs::write(path, data)?;
+            match std::fs::read_to_string(path) {
+                Ok(back) if back == data => Ok(()),
+                _ => Err(io::Error::new(io::ErrorKind::Other, "config file did not keep the written text")),
+            }
+        }
+    }
+}
+
+struct FileLock(Option<PathBuf>);
+
+impl FileLock {
+    fn acquire(path: &Path) -> FileLock {
+        let lock = path.with_extension("json.lock");
+        for _ in 0..150 {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+                Ok(_) => return FileLock(Some(lock)),
+                Err(_) => {
+                    let stale = std::fs::metadata(&lock)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > std::time::Duration::from_secs(5));
+                    if stale {
+                        let _ = std::fs::remove_file(&lock);
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
+            }
+        }
+        FileLock(None)
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+fn merge_values(
+    base: Option<&serde_json::Value>,
+    mine: Option<&serde_json::Value>,
+    theirs: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    if mine == base {
+        return theirs.cloned();
+    }
+    if theirs == base || mine == theirs {
+        return mine.cloned();
+    }
+    match (mine, theirs) {
+        (Some(Value::Object(m)), Some(Value::Object(t))) => {
+            let empty = serde_json::Map::new();
+            let b = match base {
+                Some(Value::Object(b)) => b,
+                _ => &empty,
+            };
+            let mut keys: Vec<&String> = m.keys().chain(t.keys()).chain(b.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            let mut out = serde_json::Map::new();
+            for k in keys {
+                if let Some(v) = merge_values(b.get(k), m.get(k), t.get(k)) {
+                    out.insert(k.clone(), v);
+                }
+            }
+            Some(Value::Object(out))
+        }
+        (Some(Value::Array(m)), Some(Value::Array(t))) if m.iter().chain(t.iter()).all(|v| !v.is_array() && !v.is_object()) => {
+            let empty = Vec::new();
+            let b = match base {
+                Some(Value::Array(b)) => b,
+                _ => &empty,
+            };
+            let mut out: Vec<Value> = t.iter().filter(|v| !(b.contains(v) && !m.contains(v))).cloned().collect();
+            for v in m {
+                if !b.contains(v) && !out.contains(v) {
+                    out.push(v.clone());
+                }
+            }
+            Some(Value::Array(out))
+        }
+        _ => mine.cloned(),
     }
 }

@@ -42,6 +42,7 @@ pub struct Controller {
     layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
     config_text: Option<String>,
+    synced: serde_json::Value,
     bad_text: Option<String>,
     last_reload_check: Instant,
     launches_dirty: bool,
@@ -64,8 +65,10 @@ impl Controller {
         let engine = Engine::new(config.engine_options());
         let request_stamp = request_path(path.as_deref()).and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
         let config_text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        let synced = config.snapshot();
         Controller {
             config,
+            synced,
             path,
             engine,
             app: None,
@@ -324,15 +327,19 @@ impl Controller {
     }
 
     fn save(&mut self) {
-        if let Some(p) = &self.path {
-            match self.config.save(p) {
-                Ok(()) => {
-                    self.config_text = Some(self.config.to_json());
-                    self.launches_dirty = false;
-                    self.last_launch_save = Instant::now();
+        let Some(p) = self.path.clone() else { return };
+        let before = self.config.to_json();
+        match self.config.save_merged(&p, &mut self.synced) {
+            Ok(text) => {
+                self.config_text = Some(text);
+                if before != self.config.to_json() {
+                    self.engine.options = self.config.engine_options();
+                    self.refresh_preferred_lang();
                 }
-                Err(e) => log::warn!("cannot save config {}: {e}", p.display()),
+                self.launches_dirty = false;
+                self.last_launch_save = Instant::now();
             }
+            Err(e) => log::warn!("cannot save config {}: {e}", p.display()),
         }
     }
 
@@ -377,10 +384,15 @@ impl Controller {
         if self.config_text.as_deref() == Some(text.as_str()) {
             return;
         }
+        if !self.launches_dirty && self.config.snapshot() != self.synced {
+            self.save();
+            return;
+        }
         let before = self.app.as_deref().and_then(|a| self.config.layout_for(a));
         match Config::from_json(&text) {
             Ok(mut c) => {
                 log::info!("config reloaded");
+                self.synced = c.snapshot();
                 if self.launches_dirty {
                     for (k, v) in &self.config.app_launches {
                         let entry = c.app_launches.entry(k.clone()).or_insert(0);

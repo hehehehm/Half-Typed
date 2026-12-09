@@ -62,6 +62,8 @@ struct App {
     path: PathBuf,
     cfg: Config,
     config_text: Option<String>,
+    synced: serde_json::Value,
+    unsaved: bool,
     last_check: Instant,
     focus: Arc<Mutex<Focus>>,
     status: String,
@@ -166,12 +168,16 @@ fn mtime(p: &PathBuf) -> Option<SystemTime> {
 
 impl App {
     fn save(&mut self) {
-        match self.cfg.save(&self.path) {
-            Ok(()) => {
-                self.config_text = Some(self.cfg.to_json());
+        match self.cfg.save_merged(&self.path, &mut self.synced) {
+            Ok(text) => {
+                self.config_text = Some(text);
+                self.unsaved = false;
                 self.status.clear();
             }
-            Err(e) => self.status = format!("Ошибка: {e}"),
+            Err(e) => {
+                self.unsaved = true;
+                self.status = format!("Ошибка сохранения: {e}");
+            }
         }
     }
 
@@ -717,11 +723,16 @@ impl App {
             return;
         }
         self.last_check = Instant::now();
+        if self.unsaved {
+            self.save();
+            return;
+        }
         let Ok(text) = std::fs::read_to_string(&self.path) else { return };
         if self.config_text.as_deref() == Some(text.as_str()) {
             return;
         }
         if let Ok(c) = Config::from_json(&text) {
+            self.synced = c.snapshot();
             self.cfg = c;
             self.config_text = Some(text);
         }
@@ -1918,6 +1929,8 @@ fn run_inner(open_vault: bool, start_hidden: bool, panel_only: bool, vault_popup
     let logo_index = crate::logos::index(cfg.logo);
     let app = App {
         config_text: std::fs::read_to_string(&path).ok(),
+        synced: cfg.snapshot(),
+        unsaved: false,
         path,
         cfg,
         last_check: Instant::now(),

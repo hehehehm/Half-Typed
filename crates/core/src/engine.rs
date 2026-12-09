@@ -724,7 +724,21 @@ impl Engine {
         if !o.autocorrect {
             return None;
         }
-        let tail_len = keys.iter().rev().take_while(|s| s.c == '-').count();
+        let dash_len = keys.iter().rev().take_while(|s| s.c == '-').count();
+        let punct_len = keys[..keys.len() - dash_len]
+            .iter()
+            .rev()
+            .take_while(|s| matches!(s.c, '.' | ',' | ';' | ':' | '!' | '?'))
+            .count();
+        let mut tail_len = dash_len;
+        if punct_len > 0 && keys.len() > dash_len + punct_len {
+            let stem = &keys[..keys.len() - dash_len - punct_len];
+            let stem_main = lexicon::normalize(&reading(stem, main));
+            let stem_back = lexicon::normalize(&reading(stem, main.other()));
+            if known(lexicon::get(main), &stem_main) || known(lexicon::get(main.other()), &stem_back) {
+                tail_len = dash_len + punct_len;
+            }
+        }
         let core = &keys[..keys.len() - tail_len];
         if core.is_empty() {
             return None;
@@ -736,7 +750,7 @@ impl Engine {
         if o.never_correct.contains(&never_key(&typed)) || o.never_correct.contains(&never_key(shown)) {
             return None;
         }
-        let tail: String = "-".repeat(tail_len);
+        let tail: String = keys[keys.len() - tail_len..].iter().map(|s| s.c).collect();
         let back = main.other();
         let rm_cased = reading(core, main);
         let rb_cased = reading(core, back);
@@ -791,7 +805,7 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) {
+            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) && !known(lm, &rm) && !known(lb, &rb) {
                 let script = typed_script(core);
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],

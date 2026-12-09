@@ -667,10 +667,15 @@ impl Config {
             return false;
         };
         let key = e.to_lowercase();
-        if mode == ExceptionMode::All {
-            return self.exception_modes.remove(&key).is_some();
+        let changed = if mode == ExceptionMode::All {
+            self.exception_modes.remove(&key).is_some()
+        } else {
+            self.exception_modes.insert(key, mode) != Some(mode)
+        };
+        if mode != ExceptionMode::NoCorrection {
+            self.remove_app(&e);
         }
-        self.exception_modes.insert(key, mode) != Some(mode)
+        changed
     }
 
     pub fn add_exception_mode(&mut self, app_id: &str, mode: ExceptionMode) -> bool {
@@ -870,7 +875,8 @@ impl Config {
         apps.retain(|k, _| {
             let exe = exe_name(k);
             !exceptions.iter().any(|e| {
-                (!exe.is_empty() && exe_name(e) == exe) || e.eq_ignore_ascii_case(k)
+                let same = (!exe.is_empty() && exe_name(e) == exe) || e.eq_ignore_ascii_case(k);
+                same && self.exception_modes.get(&e.to_lowercase()).copied().unwrap_or_default() != ExceptionMode::NoCorrection
             })
         });
         let old_modes = std::mem::take(&mut self.exception_modes);

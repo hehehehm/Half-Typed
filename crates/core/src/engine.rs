@@ -774,6 +774,13 @@ impl Engine {
         let letters = rm.chars().filter(|c| c.is_alphabetic()).count().max(rb.chars().filter(|c| c.is_alphabetic()).count());
         let hyphen = rm.contains('-');
         if !hyphen && letters <= lexicon::SHORT_MAX {
+            if let Some(ts) = typed_script(core) {
+                let typed_read = lexicon::normalize(&reading(core, ts));
+                if lexicon::get(ts).is_common_short(&typed_read) {
+                    let typed_cased = reading(core, ts);
+                    return pick(&typed_cased, ts, MAIN_WORD);
+                }
+            }
             if lm.is_short(&rm) {
                 return pick(&rm_cased, main, MAIN_WORD);
             }

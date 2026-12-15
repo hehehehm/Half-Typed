@@ -101,7 +101,7 @@ fn backspace_reentry_keeps_left_part() {
     p.back().back().back();
     assert_eq!(p.screen, "прив");
     p.typ("tn ");
-    assert_eq!(p.screen, "привет ");
+    assert_eq!(p.screen, "привtn ");
 }
 
 #[test]

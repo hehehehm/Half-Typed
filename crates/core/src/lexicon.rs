@@ -19,6 +19,7 @@ static RU_FORMS: &[u8] = include_bytes!("../data/ru_known.fst");
 static RU_NAMES: &[u8] = include_bytes!("../data/ru_names.fst");
 
 pub const SHORT_MAX: usize = 3;
+const COMMON_SHORT_RANK: usize = 1000;
 
 pub struct Lexicon {
     pub lang: Lang,
@@ -26,6 +27,7 @@ pub struct Lexicon {
     words: Vec<String>,
     known: Vec<String>,
     short: HashSet<String>,
+    common_short: HashSet<String>,
     hyphen: Vec<String>,
     forms: fst::Set<&'static [u8]>,
     names: Option<fst::Set<&'static [u8]>>,
@@ -75,7 +77,10 @@ impl Lexicon {
         let words: Vec<String> = main.iter().flat_map(|s| lines(s)).collect();
         let short = words.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
         let known = sorted(known.iter().flat_map(|s| lines(s)).collect());
+        let freq = if lang == Lang::Ru { RU_WORDS } else { EN_WORDS };
+        let common_short = lines(freq).take(COMMON_SHORT_RANK).filter(|w| w.chars().count() <= SHORT_MAX).collect();
         Lexicon {
+            common_short,
             lang,
             morph: morph::get(lang),
             words: sorted(words),
@@ -85,6 +90,10 @@ impl Lexicon {
             forms: fst::Set::new(forms).expect("forms fst"),
             names: names.map(|b| fst::Set::new(b).expect("names fst")),
         }
+    }
+
+    pub fn is_common_short(&self, w: &str) -> bool {
+        self.common_short.contains(w)
     }
 
     pub fn is_short(&self, w: &str) -> bool {

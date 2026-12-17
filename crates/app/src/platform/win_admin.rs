@@ -252,8 +252,11 @@ fn persist_flag(user: &str, on: bool) {
     let path = layout_keeper_core::Config::default_path();
     if let Ok(mut c) = layout_keeper_core::Config::load_or_create(&path) {
         if c.run_as_admin != on {
+            let mut base = c.snapshot();
             c.run_as_admin = on;
-            let _ = c.save(&path);
+            if let Err(e) = c.save_merged(&path, &mut base) {
+                log::warn!("run_as_admin: cannot save config: {e}");
+            }
         }
     }
 }
@@ -285,7 +288,10 @@ pub fn helper_main(args: &[String]) -> Result<(), String> {
         super::windows::stop_daemon_except(&keep);
         run_task()
     } else {
-        delete_task()
+        let user = opt("--user").unwrap_or_else(current_user);
+        delete_task()?;
+        persist_flag(&user, false);
+        Ok(())
     }
 }
 

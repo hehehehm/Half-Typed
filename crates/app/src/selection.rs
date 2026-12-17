@@ -75,12 +75,13 @@ fn add_word(keys: &impl Keys) -> Result<String, String> {
     layout_keeper_core::userdict::classify(&word).map_err(|e| e.message_ru().to_string())?;
     let path = layout_keeper_core::Config::default_path();
     let mut cfg = layout_keeper_core::Config::load_or_create(&path).map_err(|e| e.to_string())?;
+    let mut base = cfg.snapshot();
     if layout_keeper_core::userdict::contains_word(&cfg.custom_words, &word) {
         return Ok(word);
     }
     cfg.custom_words.push(word.clone());
     cfg.never_correct.retain(|w| w.to_lowercase() != word.to_lowercase());
-    cfg.save(&path).map_err(|e| e.to_string())?;
+    cfg.save_merged(&path, &mut base).map_err(|e| e.to_string())?;
     Ok(word)
 }
 

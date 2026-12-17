@@ -136,7 +136,7 @@ begin
   if (Exe = '') or (not FileExists(Exe)) then
     Exit;
   Log('Removing the previous Typed version: ' + Exe);
-  if Exec(Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if Exec(Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TYPEDUPGRADE=1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     I := 0;
     while (RegKeyExists(RootKey, TypedUninstallKey) or FileExists(Exe)) and (I < 120) do
@@ -176,7 +176,9 @@ begin
   Exe := ExpandConstant('{app}\typed.exe');
   if TypedTaskExists then
   begin
-    if Exec(Exe, 'admin-task needs-refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    if not WizardIsTaskSelected('admin') then
+      ShellExec('runas', Exe, 'admin-task off', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    else if Exec(Exe, 'admin-task needs-refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
       ShellExec('runas', Exe, 'admin-task refresh', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end
   else if WizardIsTaskSelected('admin') then
@@ -188,7 +190,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     StopTypedProcesses;
-    if not UninstallSilent then
+    if ExpandConstant('{param:TYPEDUPGRADE|0}') <> '1' then
       DeleteTypedTask;
   end;
 end;

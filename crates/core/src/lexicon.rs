@@ -11,6 +11,7 @@ static RU_EXTRA: &str = include_str!("../data/ru_extra.txt");
 static EN_TECH: &str = include_str!("../data/en_tech.txt");
 static RU_CLIPPED: &str = include_str!("../data/ru_clipped.txt");
 static EN_BRANDS: &str = include_str!("../data/en_brands.txt");
+static EN_ABBR: &str = include_str!("../data/en_abbr.txt");
 static RU_BRANDS: &str = include_str!("../data/ru_brands.txt");
 static EN_HYPHEN: &str = include_str!("../data/en_hyphen.txt");
 static RU_HYPHEN: &str = include_str!("../data/ru_hyphen.txt");
@@ -19,7 +20,8 @@ static RU_FORMS: &[u8] = include_bytes!("../data/ru_known.fst");
 static RU_NAMES: &[u8] = include_bytes!("../data/ru_names.fst");
 
 pub const SHORT_MAX: usize = 3;
-const COMMON_SHORT_RANK: usize = 1000;
+pub const COMMON_SHORT_RANK: usize = 1000;
+const REAL_SHORT_RANK: usize = 5000;
 
 pub struct Lexicon {
     pub lang: Lang,
@@ -28,6 +30,8 @@ pub struct Lexicon {
     known: Vec<String>,
     short: HashSet<String>,
     common_short: HashSet<String>,
+    short_rank: std::collections::HashMap<String, usize>,
+    short_keep: HashSet<String>,
     hyphen: Vec<String>,
     forms: fst::Set<&'static [u8]>,
     names: Option<fst::Set<&'static [u8]>>,
@@ -79,8 +83,17 @@ impl Lexicon {
         let known = sorted(known.iter().flat_map(|s| lines(s)).collect());
         let freq = if lang == Lang::Ru { RU_WORDS } else { EN_WORDS };
         let common_short = lines(freq).take(COMMON_SHORT_RANK).filter(|w| w.chars().count() <= SHORT_MAX).collect();
+        let mut short_rank = std::collections::HashMap::new();
+        for (i, w) in lines(freq).enumerate() {
+            if w.chars().count() <= SHORT_MAX {
+                short_rank.entry(w).or_insert(i + 1);
+            }
+        }
+        let short_keep = known.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
         Lexicon {
             common_short,
+            short_rank,
+            short_keep,
             lang,
             morph: morph::get(lang),
             words: sorted(words),
@@ -94,6 +107,14 @@ impl Lexicon {
 
     pub fn is_common_short(&self, w: &str) -> bool {
         self.common_short.contains(w)
+    }
+
+    pub fn short_rank(&self, w: &str) -> Option<usize> {
+        self.short_rank.get(w).copied()
+    }
+
+    pub fn is_kept_short(&self, w: &str) -> bool {
+        self.short_keep.contains(w) || self.short_rank(w).is_some_and(|r| r <= REAL_SHORT_RANK) && self.morph.contains(w)
     }
 
     pub fn is_short(&self, w: &str) -> bool {
@@ -161,7 +182,7 @@ pub fn get(lang: Lang) -> &'static Lexicon {
     static EN: OnceLock<Lexicon> = OnceLock::new();
     static RU: OnceLock<Lexicon> = OnceLock::new();
     match lang {
-        Lang::En => EN.get_or_init(|| Lexicon::build(Lang::En, &[EN_EXTRA, EN_WORDS], &[EN_TECH, EN_BRANDS], EN_HYPHEN, EN_FORMS, None)),
+        Lang::En => EN.get_or_init(|| Lexicon::build(Lang::En, &[EN_EXTRA, EN_WORDS], &[EN_TECH, EN_BRANDS, EN_ABBR], EN_HYPHEN, EN_FORMS, None)),
         Lang::Ru => RU.get_or_init(|| Lexicon::build(Lang::Ru, &[RU_EXTRA, RU_WORDS], &[RU_CLIPPED, RU_BRANDS], RU_HYPHEN, RU_FORMS, Some(RU_NAMES))),
     }
 }

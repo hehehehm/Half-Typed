@@ -632,7 +632,7 @@ impl Config {
     }
 
     pub fn save_merged(&mut self, path: &Path, synced: &mut serde_json::Value) -> io::Result<String> {
-        let _guard = FileLock::acquire(path);
+        let _guard = FileLock::acquire(path).ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "config file is locked by another Typed process"))?;
         let theirs_text = std::fs::read_to_string(path).ok();
         let theirs = theirs_text.as_deref().and_then(|t| Config::from_json(t).ok());
         let mine = self.snapshot();
@@ -1174,11 +1174,16 @@ fn write_text(path: &Path, data: &str) -> io::Result<()> {
 struct FileLock(Option<PathBuf>);
 
 impl FileLock {
-    fn acquire(path: &Path) -> FileLock {
+    fn acquire(path: &Path) -> Option<FileLock> {
         let lock = path.with_extension("json.lock");
-        for _ in 0..150 {
+        if let Some(dir) = lock.parent() {
+            if !dir.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+        }
+        for _ in 0..400 {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-                Ok(_) => return FileLock(Some(lock)),
+                Ok(_) => return Some(FileLock(Some(lock))),
                 Err(_) => {
                     let stale = std::fs::metadata(&lock)
                         .and_then(|m| m.modified())
@@ -1193,7 +1198,7 @@ impl FileLock {
                 }
             }
         }
-        FileLock(None)
+        None
     }
 }
 

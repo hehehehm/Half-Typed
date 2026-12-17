@@ -15,6 +15,8 @@ pub const DISABLED: &str = "autocorrect disabled";
 pub const SKIPPED: &str = "skipped token";
 
 const PREFIX_FROM: usize = 3;
+const SHORT_RANK_RATIO: usize = 5;
+const SHORT_RANK_UNKNOWN: usize = 20_000;
 
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
@@ -775,10 +777,24 @@ impl Engine {
         let hyphen = rm.contains('-');
         if !hyphen && letters <= lexicon::SHORT_MAX {
             if let Some(ts) = typed_script(core) {
+                let os = ts.other();
+                let tl = lexicon::get(ts);
+                let ol = lexicon::get(os);
                 let typed_read = lexicon::normalize(&reading(core, ts));
-                if lexicon::get(ts).is_common_short(&typed_read) {
-                    let typed_cased = reading(core, ts);
-                    return pick(&typed_cased, ts, MAIN_WORD);
+                let other_read = lexicon::normalize(&reading(core, os));
+                let reason = |l: Lang| if l == main { MAIN_WORD } else { BACKUP_WORD };
+                if tl.is_common_short(&typed_read) || tl.is_kept_short(&typed_read) {
+                    return pick(&reading(core, ts), ts, reason(ts));
+                }
+                if ol.is_short(&other_read) {
+                    let or = ol.short_rank(&other_read).unwrap_or(SHORT_RANK_UNKNOWN);
+                    let tr = tl.short_rank(&typed_read).unwrap_or(usize::MAX);
+                    if or <= lexicon::COMMON_SHORT_RANK || or.saturating_mul(SHORT_RANK_RATIO) < tr {
+                        return pick(&reading(core, os), os, reason(os));
+                    }
+                }
+                if tl.is_short(&typed_read) {
+                    return pick(&reading(core, ts), ts, reason(ts));
                 }
             }
             if lm.is_short(&rm) {

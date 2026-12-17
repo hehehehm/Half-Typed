@@ -305,11 +305,11 @@ impl App {
                 if let Some(id) = app.clone() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
-                        ui.label(egui::RichText::new(if excluded { "Отключено:" } else { "Отключить здесь:" }).size(14.0).color(pal.mutd));
+                        ui.label(egui::RichText::new(if excluded { "Режим здесь:" } else { "Исключение здесь:" }).size(14.0).color(pal.mutd));
                         let opts = [
-                            (layout_keeper_core::ExceptionMode::NoCorrection, "исправление"),
-                            (layout_keeper_core::ExceptionMode::NoSwitch, "смену раскладки"),
-                            (layout_keeper_core::ExceptionMode::All, "всё"),
+                            (layout_keeper_core::ExceptionMode::NoCorrection, "без исправления"),
+                            (layout_keeper_core::ExceptionMode::NoSwitch, "без смены раскладки"),
+                            (layout_keeper_core::ExceptionMode::All, "выключено всё"),
                         ];
                         match exc_mode {
                             Some(cur) => {

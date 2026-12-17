@@ -106,12 +106,13 @@ fn real_main() -> Result<(), String> {
             #[cfg(windows)]
             let cfg = {
                 let mut cfg = cfg;
+                let mut base = cfg.snapshot();
                 if cfg.run_as_admin && !(platform::win_admin::task_exists() && platform::win_admin::task_points_here()) {
                     match platform::win_admin::run_helper_elevated(true) {
                         Ok(()) => {}
                         Err(e) if e == "cancelled" => {
                             cfg.run_as_admin = false;
-                            let _ = cfg.save(&path);
+                            let _ = cfg.save_merged(&path, &mut base);
                         }
                         Err(e) => log::warn!("admin task: {e}"),
                     }
@@ -190,16 +191,18 @@ fn real_main() -> Result<(), String> {
             };
             let lang = Lang::parse(l).ok_or_else(|| format!("unknown layout '{l}' (en|ru)"))?;
             let (mut cfg, path) = load()?;
+            let mut base = cfg.snapshot();
             cfg.set_layout(id, lang);
-            cfg.save(&path).map_err(|e| e.to_string())?;
+            cfg.save_merged(&path, &mut base).map_err(|e| e.to_string())?;
             println!("{id} -> {lang}");
             Ok(())
         }
         "remove-app" => {
             let id = args.get(1).ok_or("usage: typed remove-app <app-id>")?;
             let (mut cfg, path) = load()?;
+            let mut base = cfg.snapshot();
             if cfg.remove_app(id) {
-                cfg.save(&path).map_err(|e| e.to_string())?;
+                cfg.save_merged(&path, &mut base).map_err(|e| e.to_string())?;
                 println!("removed {id}");
             } else {
                 println!("{id} was not remembered");
@@ -222,6 +225,7 @@ fn real_main() -> Result<(), String> {
                 _ => return Err("usage: typed set <autocorrect|auto-learn|hotkey|summon-hotkey|undo-hotkey|undo-on-backspace|fix-missing-spaces|typo-level|typo-context> <value>".into()),
             };
             let (mut cfg, path) = load()?;
+            let mut base = cfg.snapshot();
             match key {
                 "autocorrect" => cfg.autocorrect = on_off(val)?,
                 "auto-learn" | "auto_learn" => cfg.auto_learn = on_off(val)?,
@@ -242,7 +246,7 @@ fn real_main() -> Result<(), String> {
                 }
                 _ => return Err(format!("unknown setting '{key}'")),
             }
-            cfg.save(&path).map_err(|e| e.to_string())?;
+            cfg.save_merged(&path, &mut base).map_err(|e| e.to_string())?;
             println!("{key} = {val}");
             Ok(())
         }
@@ -314,12 +318,32 @@ fn prepare_windows_console() {
     }
 }
 
+fn daemon_log_file() -> Option<std::fs::File> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let first = std::env::args().nth(1);
+    if !matches!(first.as_deref(), None | Some("run") | Some("--hidden")) {
+        return None;
+    }
+    let dir = Config::default_path().parent()?.to_path_buf();
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("typed.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("typed.old.log"));
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path).ok()
+}
+
 fn main() -> ExitCode {
     #[cfg(windows)]
     prepare_windows_console();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .format_timestamp_secs()
-        .init();
+    let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    logger.format_timestamp_secs();
+    if let Some(file) = daemon_log_file() {
+        logger.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    logger.init();
     match real_main() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

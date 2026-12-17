@@ -10,9 +10,9 @@ use layout_keeper_core::vault::{Card, Login};
 use zeroize::Zeroizing;
 
 const MODE_OPTS: [(ExceptionMode, &str); 3] = [
-    (ExceptionMode::NoCorrection, "исправление"),
-    (ExceptionMode::NoSwitch, "смену раскладки"),
-    (ExceptionMode::All, "всё"),
+    (ExceptionMode::NoCorrection, "без исправления"),
+    (ExceptionMode::NoSwitch, "без смены раскладки"),
+    (ExceptionMode::All, "выключено всё"),
 ];
 
 pub(super) fn mode_hint(m: ExceptionMode) -> &'static str {
@@ -24,7 +24,7 @@ pub(super) fn mode_hint(m: ExceptionMode) -> &'static str {
 }
 
 pub(super) fn mode_picker(ui: &mut egui::Ui, pal: Palette, current: ExceptionMode) -> Option<ExceptionMode> {
-    ui.label(egui::RichText::new("Отключено:").size(12.0).color(pal.faint));
+    ui.label(egui::RichText::new("Режим:").size(12.0).color(pal.faint));
     theme::segment_pick(ui, pal, current, &MODE_OPTS)
 }
 
@@ -532,7 +532,17 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("Сейф открыт").size(18.0).strong().color(pal.ink));
-                        ui.label(egui::RichText::new(format!("{n} записей · открыт, пока Windows не заблокирован")).size(13.0).color(pal.mutd));
+                        let mins = self.cfg.vault_idle_minutes;
+                        let note = if mins == 0 { "запрётся при блокировке Windows".to_string() } else { format!("запрётся через {mins} мин без действий или при блокировке Windows") };
+                        ui.label(egui::RichText::new(format!("{n} записей · {note}")).size(13.0).color(pal.mutd));
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Автоблокировка, мин").size(13.0).color(pal.mutd));
+                            let r = ui.add(egui::DragValue::new(&mut self.cfg.vault_idle_minutes).range(0..=120).speed(0.2));
+                            if r.changed() {
+                                self.save();
+                            }
+                            ui.label(egui::RichText::new("0 — выключено").size(12.0).color(pal.mutd));
+                        });
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::secondary(ui, pal, "Запереть").clicked() {

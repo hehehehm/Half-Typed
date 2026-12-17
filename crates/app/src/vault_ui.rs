@@ -153,6 +153,15 @@ impl VaultUi {
         match Vault::unwrap_with_pin(pin, &blob) {
             Ok(key) => match Vault::open_with_key(&self.path, key) {
                 Ok(v) => {
+                    if Vault::pin_blob_outdated(&blob) {
+                        if let Ok(fresh) = Vault::wrap_with_pin(pin, &v.key_bytes()) {
+                            let p = crate::session::pin_path();
+                            let tmp = p.with_extension("pinwrap.tmp");
+                            if std::fs::write(&tmp, fresh).is_ok() && std::fs::rename(&tmp, &p).is_err() {
+                                let _ = std::fs::remove_file(&tmp);
+                            }
+                        }
+                    }
                     self.set_unlocked(v);
                     crate::session::pin_reset();
                     true
@@ -278,9 +287,18 @@ impl VaultUi {
         if active {
             self.last_activity = Instant::now();
         }
-        let _ = idle_minutes;
         self.adopt_session();
         self.watch_session();
+        if self.vault.is_some() && idle_minutes > 0 {
+            let limit = Duration::from_secs(u64::from(idle_minutes) * 60);
+            let idle = self.last_activity.elapsed();
+            if idle >= limit {
+                self.lock();
+                self.msg = format!("Сейф заперт: {idle_minutes} мин без действий.");
+            } else {
+                ctx.request_repaint_after(limit - idle + Duration::from_millis(250));
+            }
+        }
         if let Some(r) = self.fill_result.lock().ok().and_then(|mut g| g.take()) {
             self.msg = r;
         }

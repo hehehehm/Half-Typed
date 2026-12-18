@@ -43,21 +43,18 @@ impl App {
     pub(super) fn apps_v5(&mut self, ui: &mut egui::Ui, pal: Palette, _focus: &Focus) {
         let mut changed = false;
         theme::card(ui, pal, |ui| {
-            theme::card_title(ui, pal, "Программы", None);
-            ui.label(egui::RichText::new("Раскладка при переходе в программу, либо полное отключение Typed.").size(12.0).color(pal.mutd));
-            let n_prog = self.cfg.apps.keys().filter(|k| !self.cfg.is_exception(k)).count();
-            let n_exc = self.cfg.exception_apps.len();
-            let lab_p = format!("Программы {n_prog}");
-            let lab_e = format!("Исключения {n_exc}");
-            let mut pane = self.apps_pane;
-            if theme::segment(ui, pal, &mut pane, &[(AppsPane::Programs, lab_p.as_str()), (AppsPane::Exceptions, lab_e.as_str())]) {
-                self.apps_pane = pane;
-                self.app_draft_focus = true;
-            }
-            if self.apps_pane == AppsPane::Programs {
-                let mut mode = self.app_mode;
-                if theme::segment(ui, pal, &mut mode, &[(AppMode::Ru, "RU"), (AppMode::En, "EN")]) {
-                    self.app_mode = mode;
+            match self.apps_pane {
+                AppsPane::Programs => {
+                    theme::card_title(ui, pal, "Программы", None);
+                    ui.label(egui::RichText::new("Раскладка по умолчанию при переходе в программу.").size(12.0).color(pal.mutd));
+                    let mut mode = self.app_mode;
+                    if theme::segment(ui, pal, &mut mode, &[(AppMode::Ru, "RU"), (AppMode::En, "EN")]) {
+                        self.app_mode = mode;
+                    }
+                }
+                AppsPane::Exceptions => {
+                    theme::card_title(ui, pal, "Исключения", None);
+                    ui.label(egui::RichText::new("Отключение исправлений, смены раскладки или работы Typed в выбранной программе.").size(12.0).color(pal.mutd));
                 }
             }
             let suggest_key = self.consume_suggest_key(ui.ctx());
@@ -101,7 +98,7 @@ impl App {
                     .cfg
                     .apps
                     .iter()
-                    .filter(|(k, _)| !self.cfg.is_exception(k))
+                    .filter(|(k, _)| !matches!(self.cfg.exception_mode(k), Some(ExceptionMode::All | ExceptionMode::NoSwitch)))
                     .map(|(k, l)| (k.clone(), *l))
                     .collect();
                 entries.sort_by(|a, b| basename(&a.0).to_lowercase().cmp(&basename(&b.0).to_lowercase()));
@@ -188,7 +185,6 @@ impl App {
                     }
                     let mut drop = None;
                     let mut set_mode = None;
-                    let mut set_lang: Option<(String, Option<Lang>)> = None;
                     for id in &list {
                         theme::row_sep(ui, pal);
                         let mode = self.cfg.exception_mode(id).unwrap_or_default();
@@ -210,35 +206,11 @@ impl App {
                             if let Some(m) = mode_picker(ui, pal, mode) {
                                 set_mode = Some((id.clone(), m));
                             }
-                            if mode == ExceptionMode::NoCorrection {
-                                ui.add_space(24.0);
-                                ui.label(egui::RichText::new("Раскладка:").size(12.0).color(pal.faint));
-                                let cur = self.cfg.layout_for(id);
-                                let opts = [(Some(Lang::Ru), "RU"), (Some(Lang::En), "EN"), (None, "Авто")];
-                                if let Some(pick) = theme::segment_pick(ui, pal, cur, &opts) {
-                                    set_lang = Some((id.clone(), pick));
-                                }
-                            }
                         });
                     }
                     if let Some((id, m)) = set_mode {
                         if self.cfg.set_exception_mode(&id, m) {
                             changed = true;
-                        }
-                    }
-                    if let Some((id, pick)) = set_lang {
-                        match pick {
-                            Some(l) => {
-                                if self.cfg.set_layout(&id, l) {
-                                    changed = true;
-                                }
-                                crate::controller::request_layout(&self.path, &id, l);
-                            }
-                            None => {
-                                if self.cfg.remove_app(&id) {
-                                    changed = true;
-                                }
-                            }
                         }
                     }
                     if let Some(id) = drop {

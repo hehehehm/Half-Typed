@@ -197,7 +197,9 @@ impl App {
     }
 
     fn set_app_mode(&mut self, id: &str, mode: AppMode) {
-        self.cfg.remove_exception(id);
+        if self.cfg.exception_mode(id) != Some(layout_keeper_core::ExceptionMode::NoCorrection) {
+            self.cfg.remove_exception(id);
+        }
         match mode {
             AppMode::En => {
                 self.cfg.set_layout(id, Lang::En);

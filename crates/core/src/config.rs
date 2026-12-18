@@ -956,6 +956,7 @@ impl Config {
             never_typo: self.never_typo_fix.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
             undone_once: self.undone_once.iter().cloned().collect(),
             undo_on_backspace: self.undo_on_backspace,
+            boldness: self.boldness,
         }
     }
 

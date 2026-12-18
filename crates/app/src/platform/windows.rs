@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
     SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ActivateKeyboardLayout, GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, SetActiveWindow, HKL, INPUT, INPUT_0,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, SetActiveWindow, HKL, INPUT, INPUT_0,
     INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LSHIFT,
     VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RETURN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
@@ -36,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetGUIThreadInfo, GetMessageW, GetWindowTextW, GetTopWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, GA_ROOT, GUI_CARETBLINKING, GUITHREADINFO, GWL_EXSTYLE, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindow, ShowWindowAsync, SW_HIDE,
+    AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindow, ShowWindowAsync, SW_HIDE,
     TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, SW_RESTORE, SW_SHOW, WH_KEYBOARD_LL,
     WH_MOUSE_LL, WM_APP, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_CLOSE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
@@ -240,6 +240,30 @@ fn foreground() -> (Option<String>, Option<Lang>) {
     foreground_for(target_window())
 }
 
+unsafe fn focus_window(hwnd: HWND) -> HWND {
+    let mut info: GUITHREADINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    let tid = if hwnd.is_null() { 0 } else { GetWindowThreadProcessId(hwnd, ptr::null_mut()) };
+    if GetGUIThreadInfo(tid, &mut info) != 0 {
+        for w in [info.hwndFocus, info.hwndCaret, info.hwndActive] {
+            if !w.is_null() && IsWindow(w) != 0 {
+                return w;
+            }
+        }
+    }
+    if !hwnd.is_null() {
+        hwnd
+    } else {
+        GetForegroundWindow()
+    }
+}
+
+unsafe fn find_hkl(lang: Lang) -> Option<HKL> {
+    let mut list: [HKL; 32] = [ptr::null_mut(); 32];
+    let n = GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()).max(0) as usize;
+    list[..n].iter().copied().find(|&h| lang_of_hkl(h) == Some(lang))
+}
+
 fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
     unsafe {
         if hwnd.is_null() {
@@ -250,7 +274,14 @@ fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
         if tid == 0 {
             return (None, None);
         }
-        let lang = lang_of_hkl(GetKeyboardLayout(tid));
+        let focus = focus_window(hwnd);
+        let focus_tid = if !focus.is_null() {
+            let t = GetWindowThreadProcessId(focus, ptr::null_mut());
+            if t != 0 { t } else { tid }
+        } else {
+            tid
+        };
+        let lang = lang_of_hkl(GetKeyboardLayout(focus_tid));
         let mut app = None;
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if !h.is_null() {
@@ -271,145 +302,29 @@ fn switch_layout(lang: Lang) -> bool {
 
 fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
     unsafe {
-        let mut list: [HKL; 32] = [ptr::null_mut(); 32];
-        let n = GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()).max(0) as usize;
-        let Some(hkl) = list[..n].iter().copied().find(|&h| lang_of_hkl(h) == Some(lang)) else {
+        let Some(hkl) = find_hkl(lang) else {
             log::warn!("no installed keyboard layout for {lang} (Settings → Time & language → Language)");
             return false;
         };
-        const INPUTLANGCHANGE_SYSCHARSET: WPARAM = 1;
-        const KLF_SETFORPROCESS: u32 = 0x0000_0100;
-        if hwnd.is_null() || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+        let root = if hwnd.is_null() { GetForegroundWindow() } else { hwnd };
+        if root.is_null() || IsIconic(root) != 0 || IsWindowVisible(root) == 0 {
             return false;
         }
-        let mut pid = 0u32;
-        let their = GetWindowThreadProcessId(hwnd, &mut pid);
-        if their == 0 {
+        let target = focus_window(root);
+        let target_tid = GetWindowThreadProcessId(target, ptr::null_mut());
+        if target_tid == 0 {
             return false;
         }
-        if lang_of_hkl(GetKeyboardLayout(their)) == Some(lang) {
-            post_request(hwnd, hkl);
+        if lang_of_hkl(GetKeyboardLayout(target_tid)) == Some(lang) {
             return true;
         }
-        let ours = GetCurrentThreadId();
-        send_request(hwnd, hkl);
-        let attached = their != ours && AttachThreadInput(ours, their, 1) != 0;
-        if attached {
-            let focus = GetFocus();
-            if !focus.is_null() && focus != hwnd && GetAncestor(focus, GA_ROOT) == hwnd {
-                send_request(focus, hkl);
-            }
-            if ActivateKeyboardLayout(hkl, KLF_SETFORPROCESS).is_null() {
-                ActivateKeyboardLayout(hkl, 0);
-            }
-            AttachThreadInput(ours, their, 0);
-        }
-        let mut ctx = EnumCtx { pid, hkl, skip: hwnd };
-        EnumWindows(Some(enum_proc), &mut ctx as *mut EnumCtx as LPARAM);
-        let _ = INPUTLANGCHANGE_SYSCHARSET;
-        if lang_of_hkl(GetKeyboardLayout(their)) == Some(lang) {
+        if PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0 {
             return true;
         }
-        let Some(combo) = language_hotkey() else { return false };
-        if !foreground_is_target(hwnd, pid) {
-            return false;
+        if target != root {
+            return PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
         }
-        log::debug!("layout request ignored; simulating Windows language hotkey");
-        send_combo(combo);
-        true
-    }
-}
-
-unsafe fn send_request(w: HWND, hkl: HKL) {
-    let mut res: usize = 0;
-    SendMessageTimeoutW(w, WM_INPUTLANGCHANGEREQUEST, 1, hkl as LPARAM, SMTO_ABORTIFHUNG, 50, &mut res);
-    PostMessageW(w, WM_INPUTLANGCHANGEREQUEST, 1, hkl as LPARAM);
-}
-
-unsafe fn post_request(w: HWND, hkl: HKL) {
-    PostMessageW(w, WM_INPUTLANGCHANGEREQUEST, 1, hkl as LPARAM);
-}
-
-struct EnumCtx {
-    pid: u32,
-    hkl: HKL,
-    skip: HWND,
-}
-
-unsafe extern "system" fn enum_proc(w: HWND, lp: LPARAM) -> BOOL {
-    let ctx = &*(lp as *const EnumCtx);
-    if w != ctx.skip && IsWindowVisible(w) != 0 {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(w, &mut pid);
-        if pid == ctx.pid {
-            send_request(w, ctx.hkl);
-        }
-    }
-    1
-}
-
-unsafe fn foreground_is_target(hwnd: HWND, pid: u32) -> bool {
-    let fg = GetForegroundWindow();
-    if fg.is_null() {
-        return false;
-    }
-    let mut fpid = 0u32;
-    GetWindowThreadProcessId(fg, &mut fpid);
-    if fpid == pid {
-        return true;
-    }
-    let root = GetAncestor(fg, GA_ROOT);
-    !usable_window(if root.is_null() { fg } else { root }, false) && target_window() == hwnd
-}
-
-#[derive(Clone, Copy)]
-enum Combo {
-    AltShift,
-    CtrlShift,
-    Grave,
-}
-
-fn reg_string(name: &str) -> Option<String> {
-    unsafe {
-        let sub: Vec<u16> = "Keyboard Layout\\Toggle\0".encode_utf16().collect();
-        let mut key: HKEY = ptr::null_mut();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut key) != 0 {
-            return None;
-        }
-        let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-        let mut buf = [0u16; 16];
-        let mut len = (buf.len() * 2) as u32;
-        let mut ty = 0u32;
-        let r = RegQueryValueExW(key, name.as_ptr(), ptr::null(), &mut ty, buf.as_mut_ptr() as *mut u8, &mut len);
-        RegCloseKey(key);
-        if r != 0 {
-            return None;
-        }
-        let chars = (len as usize / 2).min(buf.len());
-        Some(String::from_utf16_lossy(&buf[..chars]).trim_end_matches('\0').trim().to_string())
-    }
-}
-
-fn language_hotkey() -> Option<Combo> {
-    let v = reg_string("Language Hotkey").or_else(|| reg_string("Hotkey"))?;
-    match v.as_str() {
-        "1" => Some(Combo::AltShift),
-        "2" => Some(Combo::CtrlShift),
-        "4" => Some(Combo::Grave),
-        _ => None,
-    }
-}
-
-fn send_combo(c: Combo) {
-    let keys: &[u16] = match c {
-        Combo::AltShift => &[VK_LMENU, VK_LSHIFT],
-        Combo::CtrlShift => &[VK_LCONTROL, VK_LSHIFT],
-        Combo::Grave => &[VK_OEM_3],
-    };
-    let mut v: Vec<INPUT> = keys.iter().map(|&k| key_input(k, 0, 0)).collect();
-    v.extend(keys.iter().rev().map(|&k| key_input(k, 0, KEYEVENTF_KEYUP)));
-    unsafe {
-        SendInput(v.len() as u32, v.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        false
     }
 }
 

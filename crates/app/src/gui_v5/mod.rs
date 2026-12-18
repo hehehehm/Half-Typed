@@ -150,6 +150,11 @@ pub struct Ui5 {
     pub master_unlock: bool,
     pub copy_note: String,
     pub altgr_note: Option<String>,
+    pub osc_layouts: Vec<(std::time::Instant, layout_keeper_core::Lang)>,
+    pub osc_fixes: Vec<(std::time::Instant, bool)>,
+    pub osc_last_fixes: u32,
+    pub osc_last_typos: u32,
+    pub osc_last_corr_len: usize,
 }
 
 impl Default for Ui5 {
@@ -178,6 +183,11 @@ impl Default for Ui5 {
             master_unlock: false,
             copy_note: String::new(),
             altgr_note: None,
+            osc_layouts: Vec::new(),
+            osc_fixes: Vec::new(),
+            osc_last_fixes: 0,
+            osc_last_typos: 0,
+            osc_last_corr_len: 0,
         }
     }
 }

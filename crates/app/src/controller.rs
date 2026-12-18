@@ -33,7 +33,6 @@ pub struct Controller {
     app: Option<String>,
     layout: Option<Lang>,
     expected: Option<(Lang, Instant)>,
-    apply_want: Option<Lang>,
     apply_since: Option<Instant>,
     self_switch: Option<Lang>,
     hands_off: bool,
@@ -52,8 +51,6 @@ pub struct Controller {
     request_stamp: Option<SystemTime>,
     window: isize,
     window_changed: bool,
-    enforce: Option<Lang>,
-    enforce_since: Option<Instant>,
     offer: Option<crate::picker::Offer>,
     offer_gen: u64,
     typed_here: usize,
@@ -74,7 +71,6 @@ impl Controller {
             app: None,
             layout: None,
             expected: None,
-            apply_want: None,
             apply_since: None,
             self_switch: None,
             hands_off: false,
@@ -92,8 +88,6 @@ impl Controller {
             request_stamp,
             window: 0,
             window_changed: false,
-            enforce: None,
-            enforce_since: None,
             offer: None,
             offer_gen: 0,
             typed_here: 0,
@@ -427,7 +421,6 @@ impl Controller {
     pub fn user_switched_layout(&mut self) {
         self.hands_off = true;
         self.hands_off_since = Some(Instant::now());
-        self.apply_want = None;
         self.apply_since = None;
         self.self_switch = None;
         self.layout_hold = None;
@@ -475,7 +468,6 @@ impl Controller {
                 } else {
                     self.layout = layout;
                     if layout != Some(want) {
-                        self.apply_want = Some(want);
                         self.apply_since = Some(Instant::now());
                         self.self_switch = Some(want);
                         out.push(Command::SwitchLayout(want));
@@ -501,7 +493,6 @@ impl Controller {
             self.typed_here = 0;
             self.replacement_pending = false;
             self.hands_off = false;
-            self.apply_want = None;
             self.apply_since = None;
             self.self_switch = None;
             self.layout_hold = None;
@@ -513,10 +504,7 @@ impl Controller {
                 if let Some(want) = forced.or_else(|| self.config.layout_for(a)).filter(|_| self.switching_allowed()) {
                     self.config.record_launch(a);
                     self.launches_dirty = true;
-                    self.enforce = Some(want);
-                    self.enforce_since = Some(Instant::now());
                     if layout != Some(want) {
-                        self.apply_want = Some(want);
                         self.apply_since = Some(Instant::now());
                         self.self_switch = Some(want);
                         out.push(Command::SwitchLayout(want));
@@ -531,36 +519,11 @@ impl Controller {
             self.flush_launches();
             return out;
         }
-        if let Some(want) = self.apply_want {
-            if layout == Some(want) {
-                self.apply_want = None;
-                self.apply_since = None;
-                self.self_switch = None;
-                self.layout = layout;
-            } else if self.apply_since.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
-                out.push(Command::SwitchLayout(want));
-            } else if self.enforce == Some(want) && !self.hands_off && self.enforce_since.is_some_and(|t| t.elapsed() < Duration::from_millis(4000)) {
-                out.push(Command::SwitchLayout(want));
-            } else {
-                self.apply_want = None;
-                self.apply_since = None;
-                self.self_switch = None;
-                self.layout = layout;
-            }
-        } else if let Some(sw) = self.self_switch {
-            if layout == Some(sw) || self.apply_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+        if let Some(sw) = self.self_switch {
+            if layout == Some(sw) || self.apply_since.is_some_and(|t| t.elapsed() > Duration::from_millis(600)) {
                 self.self_switch = None;
                 self.apply_since = None;
                 self.layout = layout;
-            }
-        } else if let Some(want) = self.enforce.filter(|_| !self.hands_off && self.enforce_since.is_some_and(|t| t.elapsed() < Duration::from_millis(4000))) {
-            if layout != Some(want) {
-                self.apply_want = Some(want);
-                self.apply_since = Some(Instant::now());
-                self.self_switch = Some(want);
-                out.push(Command::SwitchLayout(want));
-            } else {
-                self.enforce = None;
             }
         } else if layout != self.layout {
             if let Some(l) = layout {
@@ -620,7 +583,7 @@ impl Controller {
             self.engine.reset();
             return vec![];
         }
-        if let (Some(l), None, None) = (self.layout, self.self_switch, self.apply_want) {
+        if let (Some(l), None) = (self.layout, self.self_switch) {
             self.engine.note_layout(l);
         }
         self.set_offer(None);
@@ -836,21 +799,17 @@ mod activation_tests {
     }
 
     #[test]
-    fn saved_layout_is_retried_when_windows_ignores_first_request() {
+    fn saved_layout_is_sent_once_without_retries() {
         let mut cfg = Config::default();
         cfg.set_layout("appb.exe", Lang::Ru);
         let mut c = Controller::new(cfg, None);
         c.set_window(1);
         c.tick(Some("appa.exe"), Some(Lang::En));
         c.set_window(2);
-        c.tick(Some("appb.exe"), Some(Lang::En));
-        let mut retried = false;
+        assert_eq!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))), vec![Lang::Ru]);
         for _ in 0..5 {
-            if switches(&c.tick(Some("appb.exe"), Some(Lang::En))).contains(&Lang::Ru) {
-                retried = true;
-            }
+            assert!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))).is_empty());
         }
-        assert!(retried);
         c.hands_off = true;
         assert!(switches(&c.tick(Some("appb.exe"), Some(Lang::En))).is_empty());
     }

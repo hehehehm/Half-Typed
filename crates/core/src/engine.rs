@@ -1,3 +1,4 @@
+use crate::config::Boldness;
 use crate::layout::{self, Lang};
 use crate::lexicon::{self, Lexicon};
 use crate::morph;
@@ -30,6 +31,7 @@ pub struct EngineOptions {
     pub never_typo: HashSet<String>,
     pub undone_once: HashSet<String>,
     pub undo_on_backspace: bool,
+    pub boldness: Boldness,
 }
 
 impl Default for EngineOptions {
@@ -45,6 +47,7 @@ impl Default for EngineOptions {
             never_typo: HashSet::new(),
             undone_once: HashSet::new(),
             undo_on_backspace: true,
+            boldness: Boldness::Typical,
         }
     }
 }
@@ -106,6 +109,7 @@ struct Done {
     boundary: String,
     fix: Option<Fix>,
     fresh: bool,
+    protected: bool,
 }
 
 struct Verdict {
@@ -229,9 +233,22 @@ fn alive(lex: &Lexicon, users: &UserWords, w: &str) -> bool {
     found || users.has_prefix(w, lex.lang)
 }
 
-fn fix_typo(lex: &Lexicon, users: &UserWords, w: &str) -> Option<(u32, String)> {
+fn fix_typo(lex: &Lexicon, users: &UserWords, w: &str, boldness: Boldness) -> Option<(u32, String)> {
     let n = w.chars().filter(|c| c.is_alphabetic()).count();
-    let cap = if n <= 5 { 1 } else { 2 };
+    let cap = match boldness {
+        Boldness::Cautious => {
+            if n < 5 {
+                return None;
+            }
+            1
+        }
+        Boldness::Typical => {
+            if n <= 5 { 1 } else { 2 }
+        }
+        Boldness::Bold => {
+            if n < 5 { 1 } else { 2 }
+        }
+    };
     let limit = (cap + 1) * morph::UNIT;
     let hyphen = w.contains('-');
     let mut best = if hyphen { lex.nearest_hyphen(w, cap) } else { lex.nearest(w, cap) };
@@ -420,12 +437,8 @@ impl Engine {
         if key.is_empty() {
             return;
         }
-        let once = if typo { format!("typo:{key}") } else { key.clone() };
-        if !self.options.undone_once.remove(&once) {
-            self.options.undone_once.insert(once.clone());
-            self.learned.push(Learned::UndoneOnce(once));
-            return;
-        }
+        self.options.undone_once.remove(&key);
+        self.options.undone_once.remove(&format!("typo:{key}"));
         if typo {
             if self.options.never_typo.insert(key.clone()) {
                 self.learned.push(Learned::NeverTypo(key));
@@ -461,6 +474,7 @@ impl Engine {
                 }
             }
             d.fresh = false;
+            d.protected = true;
         }
         self.os = Some(back);
         Some((Replacement { delete, insert, target: back }, undone))
@@ -471,7 +485,10 @@ impl Engine {
             return None;
         }
         let (rep, undone) = self.restore()?;
-        for (typed, _) in undone {
+        for (typed, typo) in undone {
+            if typo {
+                self.count_undo(&typed, true);
+            }
             self.remember(&typed);
         }
         Some(rep)
@@ -637,8 +654,14 @@ impl Engine {
                     self.shown.push(c);
                 }
                 self.word_main = self.keys.first().map(|s| s.t);
-                self.tainted = false;
-                self.reopen_live();
+                if l.protected {
+                    self.tainted = true;
+                    self.live = Live::Dead;
+                    self.switched = None;
+                } else {
+                    self.tainted = false;
+                    self.reopen_live();
+                }
                 self.last = self.prior.pop();
             }
         }
@@ -685,6 +708,12 @@ impl Engine {
         }
         if self.options.skip_tokens_with_digits && self.keys.iter().any(|s| s.c.is_ascii_digit()) {
             return None;
+        }
+        if !self.options.never_correct.is_empty() {
+            let typed_prefix = never_key(&self.keys.iter().map(|s| s.c).collect::<String>());
+            if !typed_prefix.is_empty() && self.options.never_correct.iter().any(|w| w.starts_with(&typed_prefix)) {
+                return None;
+            }
         }
         let back = main.other();
         let letters = self.keys.iter().filter(|&&s| read(s, main).is_alphabetic() || read(s, back).is_alphabetic()).count();
@@ -793,7 +822,12 @@ impl Engine {
                 if ol.is_short(&other_read) {
                     let or = ol.short_rank(&other_read).unwrap_or(SHORT_RANK_UNKNOWN);
                     let tr = tl.short_rank(&typed_read).unwrap_or(usize::MAX);
-                    if or <= lexicon::COMMON_SHORT_RANK || or.saturating_mul(SHORT_RANK_RATIO) < tr {
+                    let allow = match o.boldness {
+                        Boldness::Cautious => tr == usize::MAX && or <= lexicon::COMMON_SHORT_RANK,
+                        Boldness::Typical => or <= lexicon::COMMON_SHORT_RANK || or.saturating_mul(SHORT_RANK_RATIO) < tr,
+                        Boldness::Bold => or <= lexicon::COMMON_SHORT_RANK.saturating_mul(3) || or.saturating_mul(2) < tr || tr == usize::MAX,
+                    };
+                    if allow {
                         return pick(&reading(core, os), os, reason(os));
                     }
                 }
@@ -807,7 +841,7 @@ impl Engine {
             if lb.is_short(&rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && letters == 3 && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) {
+            if o.fix_typos && o.boldness != Boldness::Cautious && letters == 3 && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) {
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
                     None => vec![main, back],
@@ -832,7 +866,9 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && !alive(lm, &o.user_words, &rm) && !known(lm, &rm) && !known(lb, &rb) {
+            let is_alive = alive(lm, &o.user_words, &rm);
+            let allow_typo = !is_alive || o.boldness == Boldness::Bold;
+            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && allow_typo && !known(lm, &rm) && !known(lb, &rb) {
                 let script = typed_script(core);
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
@@ -842,7 +878,10 @@ impl Engine {
                 let mut found: Option<(u32, String, Lang)> = None;
                 for l in langs {
                     let w = if l == main { &rm } else { &rb };
-                    if let Some((d, f)) = fix_typo(lexicon::get(l), &o.user_words, w) {
+                    if let Some((d, f)) = fix_typo(lexicon::get(l), &o.user_words, w, o.boldness) {
+                        if is_alive && d > morph::UNIT {
+                            continue;
+                        }
                         if found.as_ref().map_or(true, |b| d < b.0) {
                             found = Some((d, f, l));
                         }
@@ -976,7 +1015,7 @@ impl Engine {
                 self.prior.push(prev);
             }
         }
-        self.last = Some(Done { word, boundary, fix, fresh: true });
+        self.last = Some(Done { word, boundary, fix, fresh: true, protected: false });
         self.clear_word();
     }
 

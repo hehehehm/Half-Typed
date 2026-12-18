@@ -4,6 +4,7 @@ use super::VaultPane;
 use crate::gui::{App, AppsPane, Focus, Tab};
 use eframe::egui::{self, Color32, Margin, Pos2, Rect, Rounding, Stroke, Vec2};
 use layout_keeper_core::{Boldness, ExceptionMode, Lang};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavSpot {
@@ -134,7 +135,16 @@ fn paint_hazard_stripe(p: &egui::Painter, rect: Rect, acc: Color32) {
     }
 }
 
-fn paint_oscilloscope(ui: &mut egui::Ui, tok: &SkinTokens, fixes: u32, switches: u32) {
+fn paint_oscilloscope(
+    ui: &mut egui::Ui,
+    tok: &SkinTokens,
+    current_lang: Option<Lang>,
+    layouts: &[(Instant, Lang)],
+    fix_events: &[(Instant, bool)],
+    fixes: u32,
+    switches: u32,
+) {
+    ui.ctx().request_repaint_after(Duration::from_millis(250));
     let pal = tok.pal;
     let w = ui.available_width();
     let h = 132.0;
@@ -151,7 +161,7 @@ fn paint_oscilloscope(ui: &mut egui::Ui, tok: &SkinTokens, fixes: u32, switches:
     p.text(
         Pos2::new(rect.right() - 12.0, rect.top() + 14.0),
         egui::Align2::RIGHT_CENTER,
-        "5 С/ДЕЛ · 2 УРОВНЯ",
+        "5 С/ДЕЛ · ЖИВОЙ КАНАЛ",
         theme::mono(10.0),
         pal.mutd,
     );
@@ -173,45 +183,73 @@ fn paint_oscilloscope(ui: &mut egui::Ui, tok: &SkinTokens, fixes: u32, switches:
     }
     let y_ru = grid.top() + grid.height() * 0.24;
     let y_en = grid.top() + grid.height() * 0.76;
-    let steps: &[(f32, f32)] = &[
-        (0.00, y_en),
-        (0.16, y_en),
-        (0.16, y_ru),
-        (0.36, y_ru),
-        (0.38, y_ru + 20.0),
-        (0.40, y_ru),
-        (0.44, y_ru),
-        (0.44, y_en),
-        (0.62, y_en),
-        (0.62, y_ru),
-        (0.75, y_ru),
-        (0.75, y_en),
-        (0.91, y_en),
-        (0.91, y_ru),
-        (1.00, y_ru),
-    ];
-    let pts: Vec<Pos2> = steps
-        .iter()
-        .map(|&(fx, y)| Pos2::new(grid.left() + grid.width() * fx, y))
-        .collect();
+    let level_y = |l: Lang| if l == Lang::Ru { y_ru } else { y_en };
+    let now = Instant::now();
+    let window = 60.0_f32;
+    let cutoff = now.checked_sub(Duration::from_secs(60));
+    let mut base_lang = current_lang.unwrap_or(Lang::En);
+    if let Some(first) = layouts.first() {
+        base_lang = first.1;
+    }
+    if let Some(cut) = cutoff {
+        for &(t, l) in layouts {
+            if t <= cut {
+                base_lang = l;
+            }
+        }
+    }
+    let mut pts: Vec<Pos2> = Vec::new();
+    let mut cur_y = level_y(base_lang);
+    pts.push(Pos2::new(grid.left(), cur_y));
+    for &(t, l) in layouts {
+        if cutoff.is_some_and(|cut| t < cut) {
+            continue;
+        }
+        let age = now.saturating_duration_since(t).as_secs_f32().clamp(0.0, window);
+        let fx = 1.0 - age / window;
+        let x = grid.left() + grid.width() * fx;
+        let next_y = level_y(l);
+        pts.push(Pos2::new(x, cur_y));
+        if (next_y - cur_y).abs() > 0.5 {
+            pts.push(Pos2::new(x, next_y));
+            cur_y = next_y;
+        }
+    }
+    pts.push(Pos2::new(grid.right(), cur_y));
     let glow = Color32::from_rgba_unmultiplied(pal.acc.r(), pal.acc.g(), pal.acc.b(), 70);
     p.add(egui::Shape::line(pts.clone(), Stroke::new(4.0, glow)));
     p.add(egui::Shape::line(pts, Stroke::new(1.8, pal.acc)));
-    for &(fx, y) in &[(0.38, y_ru + 14.0), (0.62, y_ru)] {
-        let c = Pos2::new(grid.left() + grid.width() * fx, y);
+    let lang_at = |at: Instant| -> Lang {
+        let mut l = base_lang;
+        for &(t, lang) in layouts {
+            if t <= at {
+                l = lang;
+            }
+        }
+        l
+    };
+    for &(t, is_typo) in fix_events {
+        if cutoff.is_some_and(|cut| t < cut) {
+            continue;
+        }
+        let age = now.saturating_duration_since(t).as_secs_f32().clamp(0.0, window);
+        let fx = 1.0 - age / window;
+        let x = grid.left() + grid.width() * fx;
+        let y = level_y(lang_at(t));
         let d = 4.5;
         let diamond = vec![
-            Pos2::new(c.x, c.y - d),
-            Pos2::new(c.x + d, c.y),
-            Pos2::new(c.x, c.y + d),
-            Pos2::new(c.x - d, c.y),
+            Pos2::new(x, y - d),
+            Pos2::new(x + d, y),
+            Pos2::new(x, y + d),
+            Pos2::new(x - d, y),
         ];
-        p.add(egui::Shape::convex_polygon(diamond, tok.danger, Stroke::NONE));
+        let col = if is_typo { tok.danger } else { tok.flap_ru };
+        p.add(egui::Shape::convex_polygon(diamond, col, Stroke::NONE));
     }
     p.text(
         Pos2::new(rect.left() + 12.0, rect.bottom() - 12.0),
         egui::Align2::LEFT_CENTER,
-        "уровень RU — верх, EN — низ   ◆ исправление опечатки",
+        "уровень RU — верх, EN — низ   ◆ исправление",
         theme::mono(10.0),
         pal.mutd,
     );
@@ -346,7 +384,7 @@ fn lang_switch_widget(
             }
             if resp.clicked() { Some(lang.other()) } else { None }
         }
-        SkinKind::Classic => None,
+        SkinKind::Beach | SkinKind::Classic => None,
     }
 }
 
@@ -529,6 +567,40 @@ impl App {
         }
     }
 
+    fn record_osc_sample(&mut self, focus: &Focus) {
+        let now = Instant::now();
+        let cutoff = now.checked_sub(Duration::from_secs(60));
+        if let Some(l) = focus.layout {
+            if self.v5.osc_layouts.last().map(|x| x.1) != Some(l) {
+                self.v5.osc_layouts.push((now, l));
+            }
+        }
+        if let Some(cut) = cutoff {
+            let mut last_old = None;
+            for (i, &(t, _)) in self.v5.osc_layouts.iter().enumerate() {
+                if t <= cut {
+                    last_old = Some(i);
+                }
+            }
+            if let Some(idx) = last_old {
+                if idx > 0 {
+                    self.v5.osc_layouts.drain(0..idx);
+                }
+            }
+            self.v5.osc_fixes.retain(|&(t, _)| t >= cut);
+        }
+        let new_fix = self.v5.today.fixes > self.v5.osc_last_fixes
+            || self.v5.today.typos > self.v5.osc_last_typos
+            || self.v5.corrections.len() > self.v5.osc_last_corr_len;
+        if new_fix {
+            let is_typo = self.v5.today.typos > self.v5.osc_last_typos;
+            self.v5.osc_fixes.push((now, is_typo));
+        }
+        self.v5.osc_last_fixes = self.v5.today.fixes;
+        self.v5.osc_last_typos = self.v5.today.typos;
+        self.v5.osc_last_corr_len = self.v5.corrections.len();
+    }
+
     pub(super) fn skin_shell(
         &mut self,
         ctx: &egui::Context,
@@ -536,10 +608,12 @@ impl App {
         spec: &SkinSpec,
         tok: &SkinTokens,
     ) -> Option<Tab> {
+        self.record_osc_sample(focus);
         match spec.layout {
             ShellLayout::Editorial => self.editorial_shell(ctx, focus),
             ShellLayout::TopTabs => self.top_tabs_shell(ctx, focus, spec, tok),
             ShellLayout::LeftRail => self.left_rail_shell(ctx, focus, spec, tok),
+            ShellLayout::Beach => self.beach_shell(ctx, focus, spec, tok),
         }
     }
 
@@ -839,13 +913,78 @@ impl App {
             });
     }
 
-    fn skin_home(&mut self, ui: &mut egui::Ui, _focus: &Focus, spec: &SkinSpec, tok: &SkinTokens) {
+    fn skin_home(&mut self, ui: &mut egui::Ui, focus: &Focus, spec: &SkinSpec, tok: &SkinTokens) {
         let pal = tok.pal;
         let mut changed = false;
         if spec.kind == SkinKind::Oscilloscope {
-            paint_oscilloscope(ui, tok, self.v5.today.fixes, self.v5.today.switches);
+            paint_oscilloscope(
+                ui,
+                tok,
+                focus.layout,
+                &self.v5.osc_layouts,
+                &self.v5.osc_fixes,
+                self.v5.today.fixes,
+                self.v5.today.switches,
+            );
             ui.add_space(4.0);
         }
+        egui::Frame::none()
+            .fill(pal.card)
+            .stroke(Stroke::new(tok.border_w, pal.line))
+            .rounding(Rounding::same(tok.card_radius))
+            .inner_margin(Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(egui::RichText::new("АКТИВНОЕ ПРИЛОЖЕНИЕ").font(theme::mono_b(10.0)).color(pal.faint));
+                        if let Some(app) = focus.app.as_deref() {
+                            let name = crate::icons::basename(app);
+                            ui.label(egui::RichText::new(name).font(theme::mono_b(16.0)).color(pal.ink));
+                            let exc = self.cfg.exception_mode(app);
+                            let saved = self.cfg.layout_for(app);
+                            let status = match (exc, saved) {
+                                (Some(m), Some(l)) if m == ExceptionMode::NoCorrection => {
+                                    format!("Исключение: без исправления · раскладка {}", if l == Lang::Ru { "RU" } else { "EN" })
+                                }
+                                (Some(m), _) => format!("Исключение: {}", super::pages::mode_hint(m)),
+                                (None, Some(l)) => format!("Раскладка запомнена: {}", if l == Lang::Ru { "RU" } else { "EN" }),
+                                (None, None) => "Раскладка ещё не запомнена (Авто)".to_string(),
+                            };
+                            ui.label(egui::RichText::new(status).size(12.0).color(pal.mutd));
+                        } else {
+                            ui.label(egui::RichText::new("Нет активной программы").font(theme::sans_b(14.5)).color(pal.mutd));
+                            ui.label(egui::RichText::new("Переключитесь в нужное окно, чтобы выбрать для него раскладку.").size(11.5).color(pal.faint));
+                        }
+                    });
+                    if let Some(app) = focus.app.clone() {
+                        let exc = self.cfg.exception_mode(&app);
+                        if !matches!(exc, Some(ExceptionMode::All | ExceptionMode::NoSwitch)) {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let cur = self.cfg.layout_for(&app);
+                                let opts = [(Some(Lang::Ru), "RU"), (Some(Lang::En), "EN"), (None, "Авто")];
+                                if let Some(pick) = theme::segment_pick(ui, pal, cur, &opts) {
+                                    match pick {
+                                        Some(lang) => {
+                                            self.cfg.set_layout(&app, lang);
+                                            crate::controller::request_layout(&self.path, &app, lang);
+                                            changed = true;
+                                        }
+                                        None => {
+                                            if self.cfg.remove_app(&app) {
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new("Раскладка:").font(theme::mono(11.0)).color(pal.faint));
+                            });
+                        }
+                    }
+                });
+            });
+        ui.add_space(4.0);
         let full_w = ui.available_width();
         let wide = full_w >= 640.0;
         let left_w = if wide { (full_w - 16.0) * 0.58 } else { full_w };
@@ -932,6 +1071,7 @@ impl App {
                         .cfg
                         .apps
                         .iter()
+                        .filter(|(k, _)| !matches!(this.cfg.exception_mode(k), Some(ExceptionMode::All | ExceptionMode::NoSwitch)))
                         .take(6)
                         .map(|(k, v)| (k.clone(), *v))
                         .collect();
@@ -941,7 +1081,7 @@ impl App {
                     } else {
                         for (i, (app_id, lang)) in apps.iter().enumerate() {
                             let name = crate::icons::basename(app_id);
-                            let paused = this.cfg.exception_mode(app_id).is_some();
+                            let exc_mode = this.cfg.exception_mode(app_id);
                             ui.horizontal(|ui| {
                                 ui.set_min_height(38.0);
                                 let idx_txt = if spec.kind == SkinKind::Oscilloscope {
@@ -958,7 +1098,11 @@ impl App {
                                         *changed = true;
                                     }
                                     ui.add_space(10.0);
-                                    let (st_t, st_c) = if paused { ("ПАУЗА", pal.faint) } else { ("СЛЕДИМ", pal.ok) };
+                                    let (st_t, st_c) = match exc_mode {
+                                        Some(ExceptionMode::NoCorrection) => ("БЕЗ ИСПР.", pal.mutd),
+                                        Some(_) => ("ПАУЗА", pal.faint),
+                                        None => ("СЛЕДИМ", pal.ok),
+                                    };
                                     ui.label(egui::RichText::new(st_t).font(theme::mono_b(10.5)).color(st_c));
                                     let (sq, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
                                     ui.painter().rect_filled(sq, 0.0, st_c);
@@ -1162,5 +1306,357 @@ impl App {
             ui.add_space(gap);
         }
         changed
+    }
+
+    fn beach_shell(
+        &mut self,
+        ctx: &egui::Context,
+        focus: &Focus,
+        _spec: &SkinSpec,
+        tok: &SkinTokens,
+    ) -> Option<Tab> {
+        let pal = tok.pal;
+        let dark = pal.dark;
+        let sea = self.sea_texture(ctx);
+        let sun = Color32::from_rgb(0xE8, 0xC4, 0x68);
+        let coral = Color32::from_rgb(0xE4, 0x7A, 0x6A);
+        let sand = Color32::from_rgb(0xD4, 0xA0, 0x6E);
+        let seafoam = Color32::from_rgb(0x72, 0xC2, 0xB9);
+        let sea_acc = Color32::from_rgb(0x5B, 0xB8, 0xC4);
+        let ink_on_col = Color32::from_rgb(0x23, 0x26, 0x2B);
+        let frost_alpha = if dark { 200 } else { 215 };
+        let frost_fill = Color32::from_rgba_unmultiplied(pal.card.r(), pal.card.g(), pal.card.b(), frost_alpha);
+        let shadow_col = Color32::from_black_alpha(if dark { 90 } else { 40 });
+        let n_prog = self
+            .cfg
+            .apps
+            .keys()
+            .filter(|k| !matches!(self.cfg.exception_mode(k), Some(ExceptionMode::All | ExceptionMode::NoSwitch)))
+            .count();
+        let n_exc = self.cfg.exception_apps.len();
+        let n_words = self.cfg.custom_words.len();
+        let n_vault = self.vault.entry_count().unwrap_or(0);
+        let mut go = None;
+
+        if self.tab == Tab::Home || self.tab == Tab::Donate {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(pal.bg))
+                .show(ctx, |ui| {
+                    let full = ui.max_rect();
+                    crate::ui_style::paint_photo(ui, full, &sea, 0.0, Color32::WHITE);
+                    let sections: [(NavSpot, &str, Color32, Option<usize>); 5] = [
+                        (NavSpot::Programs, "Программы", sun, Some(n_prog)),
+                        (NavSpot::Exceptions, "Исключения", coral, Some(n_exc)),
+                        (NavSpot::Words, "Словарь", sand, Some(n_words)),
+                        (NavSpot::Vault, "Сейф", seafoam, if n_vault > 0 { Some(n_vault) } else { None }),
+                        (NavSpot::Settings, "Настройки", sea_acc, None),
+                    ];
+                    let gap = 16.0;
+                    let max_tile = ((full.width() - 64.0 - 4.0 * gap) / 5.0).clamp(108.0, 150.0);
+                    let row_w = max_tile * 5.0 + gap * 4.0;
+                    let start_x = full.center().x - row_w / 2.0;
+                    let top_y = (full.top() + 64.0).min(full.center().y - max_tile - 24.0).max(full.top() + 32.0);
+                    let p = ui.painter();
+                    for (i, &(spot, label, color, count)) in sections.iter().enumerate() {
+                        let tx = start_x + (i as f32) * (max_tile + gap);
+                        let tile = Rect::from_min_size(Pos2::new(tx, top_y), Vec2::splat(max_tile));
+                        let resp = ui.interact(tile, ui.id().with(("beach-tile", i)), egui::Sense::click());
+                        let shadow = egui::epaint::Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: shadow_col };
+                        p.add(shadow.as_shape(tile, 6.0));
+                        let fill = if resp.hovered() { pal.inset } else { pal.card };
+                        p.rect(tile, 6.0, fill, Stroke::new(1.0, pal.line));
+                        let d = (max_tile * 0.44).clamp(44.0, 66.0);
+                        let r = d / 2.0;
+                        let c = tile.center();
+                        let shade = Color32::from_rgb(
+                            ((color.r() as f32) * 0.88) as u8,
+                            ((color.g() as f32) * 0.88) as u8,
+                            ((color.b() as f32) * 0.88) as u8,
+                        );
+                        p.circle_filled(c, r, color);
+                        p.circle_stroke(c, r, Stroke::new(1.0, shade));
+                        beach_tile_glyph(p, c, r * 0.46, spot, ink_on_col);
+                        if let Some(cnt) = count {
+                            p.text(
+                                Pos2::new(tile.right() - 10.0, tile.top() + 10.0),
+                                egui::Align2::RIGHT_TOP,
+                                cnt.to_string(),
+                                theme::font(12.0),
+                                pal.faint,
+                            );
+                        }
+                        let cap_y = tile.bottom() + 10.0;
+                        let galley = ui.painter().layout_no_wrap(label.to_string(), theme::font(12.5), pal.ink);
+                        let cap_pos = Pos2::new(tile.center().x - galley.size().x / 2.0, cap_y);
+                        if dark {
+                            let cap_rect = Rect::from_min_size(
+                                Pos2::new(cap_pos.x - 10.0, cap_pos.y - 3.0),
+                                Vec2::new(galley.size().x + 20.0, galley.size().y + 6.0),
+                            );
+                            p.rect_filled(cap_rect, 4.0, Color32::from_rgba_unmultiplied(0x22, 0x2C, 0x30, 170));
+                        }
+                        p.galley(cap_pos, galley, pal.ink);
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            go = self.apply_nav(spot);
+                        }
+                    }
+
+                    let card_w = (full.width() - 32.0).min(640.0).max(320.0);
+                    let card_h = 132.0;
+                    let card_x = full.center().x - card_w / 2.0;
+                    let card_y = (full.bottom() - 40.0 - card_h).max(top_y + max_tile + 44.0);
+                    let card_rect = Rect::from_min_size(Pos2::new(card_x, card_y), Vec2::new(card_w, card_h));
+                    let shadow = egui::epaint::Shadow { offset: Vec2::new(0.0, 3.0), blur: 10.0, spread: 0.0, color: shadow_col };
+                    ui.painter().add(shadow.as_shape(card_rect, 6.0));
+                    ui.painter().rect(card_rect, 6.0, frost_fill, Stroke::new(1.0, pal.line));
+                    let inner = card_rect.shrink2(Vec2::new(16.0, 12.0));
+                    let mut changed = false;
+                    ui.allocate_ui_at_rect(inner, |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let (badge, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
+                                ui.painter().rect(badge, 4.0, pal.inset, Stroke::new(1.0, pal.line));
+                                let letter = focus
+                                    .app
+                                    .as_deref()
+                                    .and_then(|a| crate::icons::basename(a).chars().next())
+                                    .unwrap_or('T')
+                                    .to_ascii_uppercase();
+                                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, letter.to_string(), theme::sans_b(16.0), pal.ink);
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(egui::RichText::new("Сейчас активно").size(12.0).color(pal.mutd));
+                                    if let Some(app) = focus.app.as_deref() {
+                                        let name = crate::icons::basename(app);
+                                        ui.label(egui::RichText::new(name).font(theme::mono_b(18.0)).color(pal.ink));
+                                        let exc = self.cfg.exception_mode(app);
+                                        let saved = self.cfg.layout_for(app);
+                                        let st = match (exc, saved) {
+                                            (Some(m), Some(l)) if m == ExceptionMode::NoCorrection => {
+                                                format!("Исключение: без исправлений · {}", if l == Lang::Ru { "RU" } else { "EN" })
+                                            }
+                                            (Some(m), _) => format!("Исключение: {}", super::pages::mode_hint(m)),
+                                            (None, Some(_)) => "Раскладка запомнена для этой программы".to_string(),
+                                            (None, None) => "Раскладка ещё не запомнена".to_string(),
+                                        };
+                                        ui.label(egui::RichText::new(st).size(11.5).color(pal.mutd));
+                                    } else {
+                                        ui.label(egui::RichText::new("Нет активного окна").font(theme::mono_b(17.0)).color(pal.mutd));
+                                        ui.label(egui::RichText::new("Переключитесь в программу для настройки раскладки").size(11.5).color(pal.faint));
+                                    }
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let p_lab = if self.cfg.paused { "Возобновить" } else { "Пауза" };
+                                    if theme::secondary(ui, pal, p_lab).clicked() {
+                                        self.cfg.paused = !self.cfg.paused;
+                                        changed = true;
+                                    }
+                                    ui.add_space(8.0);
+                                    let (st_txt, st_col) = if self.cfg.paused {
+                                        ("Typed на паузе", pal.mutd)
+                                    } else {
+                                        ("Typed работает", seafoam)
+                                    };
+                                    ui.label(egui::RichText::new(st_txt).size(12.0).color(pal.ink));
+                                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(dot.center(), 4.0, st_col);
+                                });
+                            });
+                            ui.add_space(8.0);
+                            let sep = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover()).0;
+                            ui.painter().line_segment([sep.left_center(), sep.right_center()], Stroke::new(1.0, pal.line));
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if let Some(app) = focus.app.clone() {
+                                    let exc = self.cfg.exception_mode(&app);
+                                    if matches!(exc, Some(ExceptionMode::All | ExceptionMode::NoSwitch)) {
+                                        ui.label(egui::RichText::new("Смена раскладки отключена").size(12.5).color(pal.mutd));
+                                        if theme::link(ui, pal, "Включить здесь").clicked() {
+                                            self.cfg.remove_exception(&app);
+                                            changed = true;
+                                        }
+                                    } else {
+                                        ui.label(egui::RichText::new("Раскладка").size(12.5).color(pal.mutd));
+                                        let cur = self.cfg.layout_for(&app);
+                                        let opts = [(Some(Lang::Ru), "RU"), (Some(Lang::En), "EN"), (None, "Авто")];
+                                        if let Some(pick) = theme::segment_pick(ui, pal, cur, &opts) {
+                                            match pick {
+                                                Some(lang) => {
+                                                    self.cfg.set_layout(&app, lang);
+                                                    crate::controller::request_layout(&self.path, &app, lang);
+                                                    changed = true;
+                                                }
+                                                None => {
+                                                    if self.cfg.remove_app(&app) {
+                                                        changed = true;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ui.label(egui::RichText::new("Раскладка").size(12.5).color(pal.faint));
+                                    ui.label(egui::RichText::new(match focus.layout {
+                                        Some(Lang::Ru) => "RU",
+                                        Some(Lang::En) => "EN",
+                                        None => "—",
+                                    }).font(theme::mono_b(12.5)).color(pal.ink));
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let mut auto = self.cfg.autocorrect;
+                                    if theme::toggle(ui, pal, &mut auto) {
+                                        self.cfg.autocorrect = auto;
+                                        changed = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("Автоисправление").size(12.5).color(pal.ink));
+                                });
+                            });
+                        });
+                    });
+                    if changed {
+                        self.save();
+                    }
+                });
+            return go;
+        }
+
+        let cur = self.nav_spot();
+        let sections: [(NavSpot, &str, Color32, Option<usize>); 5] = [
+            (NavSpot::Programs, "Программы", sun, Some(n_prog)),
+            (NavSpot::Exceptions, "Исключения", coral, Some(n_exc)),
+            (NavSpot::Words, "Словарь", sand, Some(n_words)),
+            (NavSpot::Vault, "Сейф", seafoam, if n_vault > 0 { Some(n_vault) } else { None }),
+            (NavSpot::Settings, "Настройки", sea_acc, None),
+        ];
+        let (sec_title, sec_col, sec_cnt) = sections
+            .iter()
+            .find(|(s, _, _, _)| *s == cur)
+            .map(|(_, t, c, n)| (*t, *c, *n))
+            .unwrap_or(("Настройки", sea_acc, None));
+
+        egui::TopBottomPanel::top("beach-hdr")
+            .exact_height(48.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::none().fill(pal.bg))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                crate::ui_style::paint_photo(ui, rect, &sea, 0.0, Color32::WHITE);
+                let p = ui.painter();
+                p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, pal.line));
+                let back_rect = Rect::from_center_size(Pos2::new(rect.left() + 24.0, rect.center().y), Vec2::splat(30.0));
+                let back_resp = ui.interact(back_rect, ui.id().with("beach-back"), egui::Sense::click());
+                p.rect(back_rect, 4.0, frost_fill, Stroke::new(1.0, pal.line));
+                let ch_col = if back_resp.hovered() { pal.ink } else { pal.mutd };
+                let bc = back_rect.center();
+                p.line_segment([bc + Vec2::new(3.0, -5.0), bc + Vec2::new(-3.0, 0.0)], Stroke::new(1.6, ch_col));
+                p.line_segment([bc + Vec2::new(-3.0, 0.0), bc + Vec2::new(3.0, 5.0)], Stroke::new(1.6, ch_col));
+                if back_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if back_resp.clicked() {
+                    go = Some(Tab::Home);
+                }
+
+                let t_galley = p.layout_no_wrap(sec_title.to_string(), theme::font(17.3), pal.ink);
+                let c_galley = sec_cnt.map(|n| p.layout_no_wrap(n.to_string(), theme::font(14.4), pal.faint));
+                let pill_w = 10.0 + 12.0 + 8.0 + t_galley.size().x + c_galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x) + 12.0;
+                let pill_rect = Rect::from_min_size(
+                    Pos2::new(back_rect.right() + 8.0, rect.center().y - 16.0),
+                    Vec2::new(pill_w, 32.0),
+                );
+                p.rect(pill_rect, 4.0, frost_fill, Stroke::new(1.0, pal.line));
+                p.circle_filled(Pos2::new(pill_rect.left() + 16.0, pill_rect.center().y), 6.0, sec_col);
+                let tx = pill_rect.left() + 30.0;
+                p.galley(Pos2::new(tx, pill_rect.center().y - t_galley.size().y / 2.0), t_galley.clone(), pal.ink);
+                if let Some(cg) = c_galley {
+                    p.galley(Pos2::new(tx + t_galley.size().x + 8.0, pill_rect.center().y - cg.size().y / 2.0), cg, pal.faint);
+                }
+
+                let dots_w = 5.0 * 32.0 + 8.0;
+                let dots_rect = Rect::from_min_size(
+                    Pos2::new(rect.right() - 12.0 - dots_w, rect.center().y - 16.0),
+                    Vec2::new(dots_w, 32.0),
+                );
+                p.rect(dots_rect, 4.0, frost_fill, Stroke::new(1.0, pal.line));
+                for (i, &(spot, name, col, _)) in sections.iter().enumerate() {
+                    let cell = Rect::from_min_size(
+                        Pos2::new(dots_rect.left() + 4.0 + (i as f32) * 32.0, dots_rect.top()),
+                        Vec2::new(32.0, 32.0),
+                    );
+                    let resp = ui.interact(cell, ui.id().with(("beach-dot", i)), egui::Sense::click()).on_hover_text(name);
+                    let on = spot == cur;
+                    let r = if resp.hovered() { 5.5 } else { 4.5 };
+                    p.circle_filled(cell.center(), r, col);
+                    if on {
+                        let ring = Color32::from_rgb(
+                            ((pal.ink.r() as f32) * 0.8 + (pal.bg.r() as f32) * 0.2) as u8,
+                            ((pal.ink.g() as f32) * 0.8 + (pal.bg.g() as f32) * 0.2) as u8,
+                            ((pal.ink.b() as f32) * 0.8 + (pal.bg.b() as f32) * 0.2) as u8,
+                        );
+                        p.circle_stroke(cell.center(), 7.5, Stroke::new(1.5, ring));
+                    }
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        go = self.apply_nav(spot);
+                    }
+                }
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(pal.bg))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::none().inner_margin(Margin::symmetric(20.0, 16.0)).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 12.0;
+                        self.skin_body(ui, focus, _spec, tok);
+                    });
+                });
+            });
+        go
+    }
+}
+
+fn beach_tile_glyph(p: &egui::Painter, c: Pos2, s: f32, spot: NavSpot, col: Color32) {
+    let st = Stroke::new(1.8, col);
+    match spot {
+        NavSpot::Programs => {
+            let g = s * 0.18;
+            let q = (s * 2.0 - g) * 0.5;
+            for (dx, dy) in [(-s, -s), (g * 0.5, -s), (-s, g * 0.5), (g * 0.5, g * 0.5)] {
+                p.rect_filled(Rect::from_min_size(c + Vec2::new(dx, dy), Vec2::splat(q)), 1.5, col);
+            }
+        }
+        NavSpot::Exceptions => {
+            p.circle_stroke(c, s * 0.88, st);
+            let d = s * 0.62;
+            p.line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
+        }
+        NavSpot::Words => {
+            for i in [-1.0_f32, 0.0, 1.0] {
+                let y = c.y + i * s * 0.56;
+                let w = if i > 0.5 { s * 0.65 } else { s * 0.95 };
+                p.line_segment([Pos2::new(c.x - s * 0.95, y), Pos2::new(c.x - s * 0.95 + w * 2.0, y)], Stroke::new(2.2, col));
+            }
+        }
+        NavSpot::Vault => {
+            let body = Rect::from_min_size(Pos2::new(c.x - s * 0.72, c.y - s * 0.10), Vec2::new(s * 1.44, s * 1.05));
+            p.rect_filled(body, 2.0, col);
+            let sh = Rect::from_min_size(Pos2::new(c.x - s * 0.44, c.y - s * 0.78), Vec2::new(s * 0.88, s * 0.72));
+            p.rect_stroke(sh, Rounding { nw: s * 0.44, ne: s * 0.44, sw: 0.0, se: 0.0 }, st);
+        }
+        NavSpot::Settings | NavSpot::Home => {
+            for (dy, kx) in [(-s * 0.42, -s * 0.25), (s * 0.42, s * 0.25)] {
+                let y = c.y + dy;
+                p.line_segment([Pos2::new(c.x - s * 0.9, y), Pos2::new(c.x + s * 0.9, y)], st);
+                p.circle_filled(Pos2::new(c.x + kx, y), s * 0.26, col);
+            }
+        }
     }
 }

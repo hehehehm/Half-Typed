@@ -395,6 +395,8 @@ pub struct Config {
     pub custom_words: Vec<String>,
     #[serde(default)]
     pub light_theme: bool,
+    #[serde(default = "default_skin")]
+    pub skin: String,
     #[serde(default, alias = "logo_style")]
     pub logo: LogoStyle,
     #[serde(default)]
@@ -471,6 +473,7 @@ impl Default for Config {
             vault_idle_minutes: 10,
             custom_words: Vec::new(),
             light_theme: false,
+            skin: default_skin(),
             logo: LogoStyle::default(),
             hide_welcome: false,
             welcome_gen: 0,
@@ -501,6 +504,10 @@ impl Default for Config {
             paused: false,
         }
     }
+}
+
+fn default_skin() -> String {
+    "classic".to_owned()
 }
 
 fn default_convert_single_letters() -> bool {

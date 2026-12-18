@@ -12,6 +12,7 @@ static EN_TECH: &str = include_str!("../data/en_tech.txt");
 static RU_CLIPPED: &str = include_str!("../data/ru_clipped.txt");
 static EN_BRANDS: &str = include_str!("../data/en_brands.txt");
 static EN_ABBR: &str = include_str!("../data/en_abbr.txt");
+static RU_CONTEXT_SHORT: &str = include_str!("../data/ru_context_short.txt");
 static RU_BRANDS: &str = include_str!("../data/ru_brands.txt");
 static EN_HYPHEN: &str = include_str!("../data/en_hyphen.txt");
 static RU_HYPHEN: &str = include_str!("../data/ru_hyphen.txt");
@@ -32,6 +33,7 @@ pub struct Lexicon {
     common_short: HashSet<String>,
     short_rank: std::collections::HashMap<String, usize>,
     short_keep: HashSet<String>,
+    context_short: HashSet<String>,
     hyphen: Vec<String>,
     forms: fst::Set<&'static [u8]>,
     names: Option<fst::Set<&'static [u8]>>,
@@ -77,7 +79,7 @@ fn set_has_prefix(s: &fst::Set<&'static [u8]>, p: &str) -> bool {
 }
 
 impl Lexicon {
-    fn build(lang: Lang, main: &[&str], known: &[&str], hyphen: &str, forms: &'static [u8], names: Option<&'static [u8]>) -> Self {
+    fn build(lang: Lang, main: &[&str], known: &[&str], ctx_short: &[&str], hyphen: &str, forms: &'static [u8], names: Option<&'static [u8]>) -> Self {
         let words: Vec<String> = main.iter().flat_map(|s| lines(s)).collect();
         let short = words.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
         let known = sorted(known.iter().flat_map(|s| lines(s)).collect());
@@ -90,10 +92,12 @@ impl Lexicon {
             }
         }
         let short_keep = known.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
+        let context_short = ctx_short.iter().flat_map(|s| lines(s)).collect();
         Lexicon {
             common_short,
             short_rank,
             short_keep,
+            context_short,
             lang,
             morph: morph::get(lang),
             words: sorted(words),
@@ -115,6 +119,10 @@ impl Lexicon {
 
     pub fn is_kept_short(&self, w: &str) -> bool {
         self.short_keep.contains(w) || self.short_rank(w).is_some_and(|r| r <= REAL_SHORT_RANK) && self.morph.contains(w)
+    }
+
+    pub fn is_context_short(&self, w: &str) -> bool {
+        self.context_short.contains(w)
     }
 
     pub fn is_short(&self, w: &str) -> bool {
@@ -182,8 +190,8 @@ pub fn get(lang: Lang) -> &'static Lexicon {
     static EN: OnceLock<Lexicon> = OnceLock::new();
     static RU: OnceLock<Lexicon> = OnceLock::new();
     match lang {
-        Lang::En => EN.get_or_init(|| Lexicon::build(Lang::En, &[EN_EXTRA, EN_WORDS], &[EN_TECH, EN_BRANDS, EN_ABBR], EN_HYPHEN, EN_FORMS, None)),
-        Lang::Ru => RU.get_or_init(|| Lexicon::build(Lang::Ru, &[RU_EXTRA, RU_WORDS], &[RU_CLIPPED, RU_BRANDS], RU_HYPHEN, RU_FORMS, Some(RU_NAMES))),
+        Lang::En => EN.get_or_init(|| Lexicon::build(Lang::En, &[EN_EXTRA, EN_WORDS], &[EN_TECH, EN_BRANDS, EN_ABBR], &[], EN_HYPHEN, EN_FORMS, None)),
+        Lang::Ru => RU.get_or_init(|| Lexicon::build(Lang::Ru, &[RU_EXTRA, RU_WORDS], &[RU_CLIPPED, RU_BRANDS], &[RU_CONTEXT_SHORT], RU_HYPHEN, RU_FORMS, Some(RU_NAMES))),
     }
 }
 

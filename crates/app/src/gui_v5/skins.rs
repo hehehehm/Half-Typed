@@ -1,0 +1,680 @@
+use super::theme::{self, Palette};
+use eframe::egui::{self, Color32, Stroke};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShellLayout {
+    TopTabs,
+    LeftRail,
+    Editorial,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SkinKind {
+    SwissBoard,
+    Nerv,
+    Braun,
+    Oscilloscope,
+    EInk,
+    Classic,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeadingFont {
+    SansBold,
+    MonoBold,
+    Serif,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToggleShape {
+    Block,
+    Pill,
+    Hatched,
+    Braun,
+}
+
+#[derive(Clone, Copy)]
+pub struct SkinTokens {
+    pub pal: Palette,
+    pub header_bg: Color32,
+    pub header_ink: Color32,
+    pub header_muted: Color32,
+    pub header_rule: Color32,
+    pub header_rule_h: f32,
+    pub nav_bg: Color32,
+    pub nav_active_bg: Color32,
+    pub nav_active_ink: Color32,
+    pub nav_ink: Color32,
+    pub nav_muted: Color32,
+    pub flap_top: Color32,
+    pub flap_bottom: Color32,
+    pub flap_ru: Color32,
+    pub flap_en: Color32,
+    pub flap_dim: Color32,
+    pub meter_off: Color32,
+    pub meter_on: Color32,
+    pub meter_marker: Color32,
+    pub danger: Color32,
+    pub segment_bg: Color32,
+    pub segment_ink: Color32,
+    pub panel_alt: Color32,
+    pub radius: f32,
+    pub card_radius: f32,
+    pub btn_radius: f32,
+    pub border_w: f32,
+    pub heading: HeadingFont,
+    pub toggle_shape: ToggleShape,
+    pub text_segment: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct SkinSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub header_tag: &'static str,
+    pub layout: ShellLayout,
+    pub kind: SkinKind,
+    pub has_light: bool,
+    pub dark: SkinTokens,
+    pub light: Option<SkinTokens>,
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+const SWISS_DARK: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0x11, 0x12, 0x13),
+        side: rgb(0x18, 0x19, 0x1B),
+        card: rgb(0x11, 0x12, 0x13),
+        line: rgb(0x2A, 0x2C, 0x2E),
+        ink: rgb(0xFF, 0xFF, 0xFF),
+        mutd: rgb(0x8A, 0x8C, 0x8F),
+        muted_bg: rgb(0x17, 0x19, 0x1A),
+        acc: rgb(0xFF, 0xD5, 0x00),
+        acc_soft: rgb(0x2A, 0x24, 0x0A),
+        ok: rgb(0xFF, 0xD5, 0x00),
+        ok_soft: rgb(0x26, 0x22, 0x0E),
+        warn: rgb(0xFF, 0x5A, 0x4E),
+        warn_soft: rgb(0x2B, 0x16, 0x14),
+        on_acc: rgb(0x11, 0x12, 0x13),
+        acc_hover: rgb(0xFF, 0xE2, 0x4A),
+        inset: rgb(0x1E, 0x20, 0x22),
+        line2: rgb(0x3A, 0x3C, 0x3E),
+        faint: rgb(0x6A, 0x6C, 0x6F),
+        ru: rgb(0xFF, 0xD5, 0x00),
+        en: rgb(0xFF, 0xFF, 0xFF),
+        dark: true,
+    },
+    header_bg: rgb(0x11, 0x12, 0x13),
+    header_ink: rgb(0xFF, 0xFF, 0xFF),
+    header_muted: rgb(0x8A, 0x8C, 0x8F),
+    header_rule: rgb(0xFF, 0xD5, 0x00),
+    header_rule_h: 4.0,
+    nav_bg: rgb(0x11, 0x12, 0x13),
+    nav_active_bg: rgb(0xFF, 0xD5, 0x00),
+    nav_active_ink: rgb(0x11, 0x12, 0x13),
+    nav_ink: rgb(0x9A, 0x9C, 0x9F),
+    nav_muted: rgb(0x6A, 0x6C, 0x6F),
+    flap_top: rgb(0x23, 0x26, 0x29),
+    flap_bottom: rgb(0x1A, 0x1C, 0x1E),
+    flap_ru: rgb(0xFF, 0xD5, 0x00),
+    flap_en: rgb(0xFF, 0xFF, 0xFF),
+    flap_dim: rgb(0x5A, 0x5C, 0x5F),
+    meter_off: rgb(0x26, 0x28, 0x2A),
+    meter_on: rgb(0xFF, 0xFF, 0xFF),
+    meter_marker: rgb(0xFF, 0xD5, 0x00),
+    danger: rgb(0xFF, 0x5A, 0x4E),
+    segment_bg: rgb(0x1E, 0x20, 0x22),
+    segment_ink: rgb(0x8A, 0x8C, 0x8F),
+    panel_alt: rgb(0x18, 0x19, 0x1B),
+    radius: 0.0,
+    card_radius: 0.0,
+    btn_radius: 0.0,
+    border_w: 1.0,
+    heading: HeadingFont::SansBold,
+    toggle_shape: ToggleShape::Block,
+    text_segment: false,
+};
+
+const SWISS_LIGHT: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0xF5, 0xF4, 0xEF),
+        side: rgb(0xEC, 0xEA, 0xE3),
+        card: rgb(0xF5, 0xF4, 0xEF),
+        line: rgb(0xC9, 0xC7, 0xBF),
+        ink: rgb(0x11, 0x12, 0x13),
+        mutd: rgb(0x5C, 0x5E, 0x61),
+        muted_bg: rgb(0xFF, 0xFF, 0xFF),
+        acc: rgb(0xFF, 0xD5, 0x00),
+        acc_soft: rgb(0xFA, 0xF0, 0xB8),
+        ok: rgb(0xD9, 0xA8, 0x00),
+        ok_soft: rgb(0xFA, 0xF0, 0xB8),
+        warn: rgb(0xC8, 0x32, 0x1F),
+        warn_soft: rgb(0xFB, 0xE6, 0xE2),
+        on_acc: rgb(0x11, 0x12, 0x13),
+        acc_hover: rgb(0xF0, 0xC4, 0x00),
+        inset: rgb(0xE6, 0xE4, 0xDD),
+        line2: rgb(0x11, 0x12, 0x13),
+        faint: rgb(0x74, 0x76, 0x7A),
+        ru: rgb(0xFF, 0xD5, 0x00),
+        en: rgb(0xFF, 0xFF, 0xFF),
+        dark: false,
+    },
+    header_bg: rgb(0x11, 0x12, 0x13),
+    header_ink: rgb(0xFF, 0xFF, 0xFF),
+    header_muted: rgb(0x8A, 0x8C, 0x8F),
+    header_rule: rgb(0xFF, 0xD5, 0x00),
+    header_rule_h: 4.0,
+    nav_bg: rgb(0xEC, 0xEA, 0xE3),
+    nav_active_bg: rgb(0xFF, 0xD5, 0x00),
+    nav_active_ink: rgb(0x11, 0x12, 0x13),
+    nav_ink: rgb(0x4A, 0x4C, 0x4F),
+    nav_muted: rgb(0x74, 0x76, 0x7A),
+    flap_top: rgb(0x23, 0x26, 0x29),
+    flap_bottom: rgb(0x1A, 0x1C, 0x1E),
+    flap_ru: rgb(0xFF, 0xD5, 0x00),
+    flap_en: rgb(0xFF, 0xFF, 0xFF),
+    flap_dim: rgb(0x5A, 0x5C, 0x5F),
+    meter_off: rgb(0xDC, 0xDA, 0xD2),
+    meter_on: rgb(0x11, 0x12, 0x13),
+    meter_marker: rgb(0xFF, 0xD5, 0x00),
+    danger: rgb(0xC8, 0x32, 0x1F),
+    segment_bg: rgb(0xE6, 0xE4, 0xDD),
+    segment_ink: rgb(0x5C, 0x5E, 0x61),
+    panel_alt: rgb(0xEC, 0xEA, 0xE3),
+    radius: 0.0,
+    card_radius: 0.0,
+    btn_radius: 0.0,
+    border_w: 1.0,
+    heading: HeadingFont::SansBold,
+    toggle_shape: ToggleShape::Block,
+    text_segment: false,
+};
+
+const NERV_DARK: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0x08, 0x08, 0x08),
+        side: rgb(0x0D, 0x0A, 0x06),
+        card: rgb(0x10, 0x0D, 0x08),
+        line: rgb(0x3A, 0x2A, 0x10),
+        ink: rgb(0xE8, 0xE2, 0xD6),
+        mutd: rgb(0x8A, 0x76, 0x50),
+        muted_bg: rgb(0x16, 0x11, 0x09),
+        acc: rgb(0xFF, 0x99, 0x00),
+        acc_soft: rgb(0x2B, 0x1D, 0x07),
+        ok: rgb(0xFF, 0x99, 0x00),
+        ok_soft: rgb(0x2B, 0x1D, 0x07),
+        warn: rgb(0xFF, 0x2E, 0x2E),
+        warn_soft: rgb(0x2C, 0x0D, 0x0D),
+        on_acc: rgb(0x08, 0x08, 0x08),
+        acc_hover: rgb(0xFF, 0xB3, 0x3A),
+        inset: rgb(0x19, 0x13, 0x0A),
+        line2: rgb(0x6E, 0x5C, 0x3C),
+        faint: rgb(0x6E, 0x5C, 0x3C),
+        ru: rgb(0xFF, 0x99, 0x00),
+        en: rgb(0xE8, 0xE2, 0xD6),
+        dark: true,
+    },
+    header_bg: rgb(0x08, 0x08, 0x08),
+    header_ink: rgb(0xFF, 0x99, 0x00),
+    header_muted: rgb(0x8A, 0x76, 0x50),
+    header_rule: rgb(0x3A, 0x2A, 0x10),
+    header_rule_h: 1.0,
+    nav_bg: rgb(0x0A, 0x09, 0x07),
+    nav_active_bg: rgb(0x28, 0x1A, 0x06),
+    nav_active_ink: rgb(0xFF, 0x99, 0x00),
+    nav_ink: rgb(0xB9, 0xA9, 0x8A),
+    nav_muted: rgb(0x6E, 0x5C, 0x3C),
+    flap_top: rgb(0x19, 0x13, 0x0A),
+    flap_bottom: rgb(0x12, 0x0D, 0x05),
+    flap_ru: rgb(0xFF, 0x99, 0x00),
+    flap_en: rgb(0xE8, 0xE2, 0xD6),
+    flap_dim: rgb(0x6E, 0x5C, 0x3C),
+    meter_off: rgb(0x22, 0x1A, 0x0C),
+    meter_on: rgb(0xFF, 0x99, 0x00),
+    meter_marker: rgb(0xFF, 0x99, 0x00),
+    danger: rgb(0xFF, 0x2E, 0x2E),
+    segment_bg: rgb(0x16, 0x11, 0x09),
+    segment_ink: rgb(0x8A, 0x76, 0x50),
+    panel_alt: rgb(0x12, 0x0D, 0x05),
+    radius: 0.0,
+    card_radius: 0.0,
+    btn_radius: 0.0,
+    border_w: 1.0,
+    heading: HeadingFont::MonoBold,
+    toggle_shape: ToggleShape::Block,
+    text_segment: false,
+};
+
+const BRAUN_LIGHT: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0xE4, 0xE0, 0xD7),
+        side: rgb(0xE9, 0xE5, 0xDC),
+        card: rgb(0xF0, 0xED, 0xE6),
+        line: rgb(0xCF, 0xCA, 0xC0),
+        ink: rgb(0x16, 0x16, 0x16),
+        mutd: rgb(0x6E, 0x6A, 0x62),
+        muted_bg: rgb(0xE9, 0xE5, 0xDC),
+        acc: rgb(0xE8, 0x4C, 0x19),
+        acc_soft: rgb(0xF5, 0xE0, 0xD7),
+        ok: rgb(0xE8, 0x4C, 0x19),
+        ok_soft: rgb(0xF5, 0xE0, 0xD7),
+        warn: rgb(0xA8, 0x33, 0x0B),
+        warn_soft: rgb(0xF3, 0xDE, 0xD6),
+        on_acc: rgb(0xFF, 0xFF, 0xFF),
+        acc_hover: rgb(0xD9, 0x43, 0x0F),
+        inset: rgb(0xD9, 0xD5, 0xCC),
+        line2: rgb(0xBD, 0xB8, 0xAC),
+        faint: rgb(0x8C, 0x88, 0x80),
+        ru: rgb(0xE8, 0x4C, 0x19),
+        en: rgb(0x16, 0x16, 0x16),
+        dark: false,
+    },
+    header_bg: rgb(0xE9, 0xE5, 0xDC),
+    header_ink: rgb(0x16, 0x16, 0x16),
+    header_muted: rgb(0x6E, 0x6A, 0x62),
+    header_rule: rgb(0xCF, 0xCA, 0xC0),
+    header_rule_h: 1.0,
+    nav_bg: rgb(0xE9, 0xE5, 0xDC),
+    nav_active_bg: rgb(0xDC, 0xD8, 0xCF),
+    nav_active_ink: rgb(0x16, 0x16, 0x16),
+    nav_ink: rgb(0x4A, 0x47, 0x41),
+    nav_muted: rgb(0x7A, 0x76, 0x6E),
+    flap_top: rgb(0x1A, 0x1A, 0x1A),
+    flap_bottom: rgb(0x14, 0x14, 0x14),
+    flap_ru: rgb(0xE8, 0x4C, 0x19),
+    flap_en: rgb(0x16, 0x16, 0x16),
+    flap_dim: rgb(0x8C, 0x88, 0x80),
+    meter_off: rgb(0xC9, 0xC4, 0xBA),
+    meter_on: rgb(0xE8, 0x4C, 0x19),
+    meter_marker: rgb(0x16, 0x16, 0x16),
+    danger: rgb(0xA8, 0x33, 0x0B),
+    segment_bg: rgb(0xE2, 0xDE, 0xD5),
+    segment_ink: rgb(0x5A, 0x56, 0x4F),
+    panel_alt: rgb(0xEA, 0xE7, 0xE0),
+    radius: 8.0,
+    card_radius: 10.0,
+    btn_radius: 6.0,
+    border_w: 1.0,
+    heading: HeadingFont::SansBold,
+    toggle_shape: ToggleShape::Braun,
+    text_segment: false,
+};
+
+const OSC_DARK: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0x09, 0x11, 0x0E),
+        side: rgb(0x07, 0x10, 0x0C),
+        card: rgb(0x0B, 0x15, 0x11),
+        line: rgb(0x1C, 0x33, 0x27),
+        ink: rgb(0xDD, 0xF5, 0xE6),
+        mutd: rgb(0x7F, 0xAE, 0x92),
+        muted_bg: rgb(0x0E, 0x1B, 0x15),
+        acc: rgb(0x38, 0xF2, 0x85),
+        acc_soft: rgb(0x13, 0x28, 0x1E),
+        ok: rgb(0x38, 0xF2, 0x85),
+        ok_soft: rgb(0x13, 0x28, 0x1E),
+        warn: rgb(0xE8, 0xB8, 0x4B),
+        warn_soft: rgb(0x28, 0x22, 0x10),
+        on_acc: rgb(0x07, 0x10, 0x0C),
+        acc_hover: rgb(0x66, 0xF7, 0xA4),
+        inset: rgb(0x0E, 0x1B, 0x15),
+        line2: rgb(0x2B, 0x4A, 0x38),
+        faint: rgb(0x5E, 0x8A, 0x70),
+        ru: rgb(0xE8, 0xB8, 0x4B),
+        en: rgb(0x38, 0xF2, 0x85),
+        dark: true,
+    },
+    header_bg: rgb(0x07, 0x10, 0x0C),
+    header_ink: rgb(0x38, 0xF2, 0x85),
+    header_muted: rgb(0x7F, 0xAE, 0x92),
+    header_rule: rgb(0x1C, 0x33, 0x27),
+    header_rule_h: 1.0,
+    nav_bg: rgb(0x07, 0x10, 0x0C),
+    nav_active_bg: rgb(0x0E, 0x1B, 0x15),
+    nav_active_ink: rgb(0x38, 0xF2, 0x85),
+    nav_ink: rgb(0x7F, 0xAE, 0x92),
+    nav_muted: rgb(0x5E, 0x8A, 0x70),
+    flap_top: rgb(0x0E, 0x1B, 0x15),
+    flap_bottom: rgb(0x0A, 0x14, 0x10),
+    flap_ru: rgb(0xE8, 0xB8, 0x4B),
+    flap_en: rgb(0x38, 0xF2, 0x85),
+    flap_dim: rgb(0x5E, 0x8A, 0x70),
+    meter_off: rgb(0x13, 0x24, 0x1B),
+    meter_on: rgb(0x38, 0xF2, 0x85),
+    meter_marker: rgb(0xE8, 0xB8, 0x4B),
+    danger: rgb(0xE8, 0xB8, 0x4B),
+    segment_bg: rgb(0x0E, 0x1B, 0x15),
+    segment_ink: rgb(0x7F, 0xAE, 0x92),
+    panel_alt: rgb(0x0C, 0x18, 0x13),
+    radius: 2.0,
+    card_radius: 2.0,
+    btn_radius: 2.0,
+    border_w: 1.0,
+    heading: HeadingFont::MonoBold,
+    toggle_shape: ToggleShape::Block,
+    text_segment: false,
+};
+
+const EINK_LIGHT: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(0xF7, 0xF7, 0xF4),
+        side: rgb(0xF7, 0xF7, 0xF4),
+        card: rgb(0xF7, 0xF7, 0xF4),
+        line: rgb(0x11, 0x11, 0x11),
+        ink: rgb(0x11, 0x11, 0x11),
+        mutd: rgb(0x44, 0x44, 0x44),
+        muted_bg: rgb(0xFF, 0xFF, 0xFD),
+        acc: rgb(0x11, 0x11, 0x11),
+        acc_soft: rgb(0xE8, 0xE8, 0xE2),
+        ok: rgb(0x11, 0x11, 0x11),
+        ok_soft: rgb(0xE8, 0xE8, 0xE2),
+        warn: rgb(0x11, 0x11, 0x11),
+        warn_soft: rgb(0xEA, 0xEA, 0xE4),
+        on_acc: rgb(0xF7, 0xF7, 0xF4),
+        acc_hover: rgb(0x33, 0x33, 0x33),
+        inset: rgb(0xF7, 0xF7, 0xF4),
+        line2: rgb(0x11, 0x11, 0x11),
+        faint: rgb(0x66, 0x66, 0x66),
+        ru: rgb(0x11, 0x11, 0x11),
+        en: rgb(0x11, 0x11, 0x11),
+        dark: false,
+    },
+    header_bg: rgb(0xF7, 0xF7, 0xF4),
+    header_ink: rgb(0x11, 0x11, 0x11),
+    header_muted: rgb(0x44, 0x44, 0x44),
+    header_rule: rgb(0x11, 0x11, 0x11),
+    header_rule_h: 2.0,
+    nav_bg: rgb(0xF7, 0xF7, 0xF4),
+    nav_active_bg: rgb(0x11, 0x11, 0x11),
+    nav_active_ink: rgb(0xF7, 0xF7, 0xF4),
+    nav_ink: rgb(0x11, 0x11, 0x11),
+    nav_muted: rgb(0x55, 0x55, 0x55),
+    flap_top: rgb(0x11, 0x11, 0x11),
+    flap_bottom: rgb(0x11, 0x11, 0x11),
+    flap_ru: rgb(0xF7, 0xF7, 0xF4),
+    flap_en: rgb(0x11, 0x11, 0x11),
+    flap_dim: rgb(0x77, 0x77, 0x77),
+    meter_off: rgb(0xF7, 0xF7, 0xF4),
+    meter_on: rgb(0x11, 0x11, 0x11),
+    meter_marker: rgb(0x11, 0x11, 0x11),
+    danger: rgb(0x11, 0x11, 0x11),
+    segment_bg: rgb(0xF7, 0xF7, 0xF4),
+    segment_ink: rgb(0x11, 0x11, 0x11),
+    panel_alt: rgb(0xEF, 0xEF, 0xEA),
+    radius: 0.0,
+    card_radius: 0.0,
+    btn_radius: 0.0,
+    border_w: 1.5,
+    heading: HeadingFont::Serif,
+    toggle_shape: ToggleShape::Hatched,
+    text_segment: false,
+};
+
+const CLASSIC_DARK: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(19, 19, 21),
+        side: rgb(19, 19, 21),
+        card: rgb(19, 19, 21),
+        line: rgb(46, 46, 51),
+        ink: rgb(236, 235, 230),
+        mutd: rgb(152, 150, 144),
+        muted_bg: rgb(19, 19, 21),
+        acc: rgb(96, 124, 255),
+        acc_soft: rgb(30, 34, 62),
+        ok: rgb(70, 196, 118),
+        ok_soft: rgb(24, 40, 30),
+        warn: rgb(232, 150, 52),
+        warn_soft: rgb(44, 34, 20),
+        on_acc: Color32::WHITE,
+        acc_hover: rgb(126, 150, 255),
+        inset: rgb(27, 27, 30),
+        line2: rgb(78, 78, 84),
+        faint: rgb(104, 103, 108),
+        ru: rgb(236, 235, 230),
+        en: rgb(236, 235, 230),
+        dark: true,
+    },
+    header_bg: rgb(19, 19, 21),
+    header_ink: rgb(236, 235, 230),
+    header_muted: rgb(152, 150, 144),
+    header_rule: rgb(46, 46, 51),
+    header_rule_h: 1.0,
+    nav_bg: rgb(19, 19, 21),
+    nav_active_bg: rgb(30, 34, 62),
+    nav_active_ink: rgb(236, 235, 230),
+    nav_ink: rgb(152, 150, 144),
+    nav_muted: rgb(104, 103, 108),
+    flap_top: rgb(27, 27, 30),
+    flap_bottom: rgb(19, 19, 21),
+    flap_ru: rgb(96, 124, 255),
+    flap_en: rgb(236, 235, 230),
+    flap_dim: rgb(104, 103, 108),
+    meter_off: rgb(46, 46, 51),
+    meter_on: rgb(96, 124, 255),
+    meter_marker: rgb(96, 124, 255),
+    danger: rgb(232, 150, 52),
+    segment_bg: rgb(27, 27, 30),
+    segment_ink: rgb(152, 150, 144),
+    panel_alt: rgb(24, 24, 27),
+    radius: 2.0,
+    card_radius: 2.0,
+    btn_radius: 2.0,
+    border_w: 1.0,
+    heading: HeadingFont::Serif,
+    toggle_shape: ToggleShape::Pill,
+    text_segment: true,
+};
+
+const CLASSIC_LIGHT: SkinTokens = SkinTokens {
+    pal: Palette {
+        bg: rgb(250, 250, 247),
+        side: rgb(250, 250, 247),
+        card: rgb(250, 250, 247),
+        line: rgb(226, 224, 217),
+        ink: rgb(20, 20, 22),
+        mutd: rgb(122, 120, 114),
+        muted_bg: rgb(250, 250, 247),
+        acc: rgb(36, 64, 224),
+        acc_soft: rgb(236, 239, 252),
+        ok: rgb(34, 160, 84),
+        ok_soft: rgb(236, 246, 239),
+        warn: rgb(196, 112, 0),
+        warn_soft: rgb(250, 244, 232),
+        on_acc: Color32::WHITE,
+        acc_hover: rgb(26, 48, 190),
+        inset: rgb(250, 250, 247),
+        line2: rgb(200, 198, 190),
+        faint: rgb(168, 166, 159),
+        ru: rgb(20, 20, 22),
+        en: rgb(20, 20, 22),
+        dark: false,
+    },
+    header_bg: rgb(250, 250, 247),
+    header_ink: rgb(20, 20, 22),
+    header_muted: rgb(122, 120, 114),
+    header_rule: rgb(226, 224, 217),
+    header_rule_h: 1.0,
+    nav_bg: rgb(250, 250, 247),
+    nav_active_bg: rgb(236, 239, 252),
+    nav_active_ink: rgb(20, 20, 22),
+    nav_ink: rgb(122, 120, 114),
+    nav_muted: rgb(168, 166, 159),
+    flap_top: rgb(240, 239, 234),
+    flap_bottom: rgb(232, 230, 224),
+    flap_ru: rgb(36, 64, 224),
+    flap_en: rgb(20, 20, 22),
+    flap_dim: rgb(168, 166, 159),
+    meter_off: rgb(226, 224, 217),
+    meter_on: rgb(36, 64, 224),
+    meter_marker: rgb(36, 64, 224),
+    danger: rgb(196, 112, 0),
+    segment_bg: rgb(242, 241, 236),
+    segment_ink: rgb(122, 120, 114),
+    panel_alt: rgb(244, 243, 238),
+    radius: 2.0,
+    card_radius: 2.0,
+    btn_radius: 2.0,
+    border_w: 1.0,
+    heading: HeadingFont::Serif,
+    toggle_shape: ToggleShape::Pill,
+    text_segment: true,
+};
+
+pub const SKINS: &[SkinSpec] = &[
+    SkinSpec {
+        id: "swiss-board",
+        name: "Табло",
+        subtitle: "Швейцарское табло, тёмная и светлая темы",
+        header_tag: "0.5",
+        layout: ShellLayout::TopTabs,
+        kind: SkinKind::SwissBoard,
+        has_light: true,
+        dark: SWISS_DARK,
+        light: Some(SWISS_LIGHT),
+    },
+    SkinSpec {
+        id: "nerv",
+        name: "NERV",
+        subtitle: "Янтарный пульт, тёмная тема",
+        header_tag: "0.5 // ПУЛЬТ",
+        layout: ShellLayout::LeftRail,
+        kind: SkinKind::Nerv,
+        has_light: false,
+        dark: NERV_DARK,
+        light: None,
+    },
+    SkinSpec {
+        id: "braun",
+        name: "Braun",
+        subtitle: "Тёплый прибор, светлая тема",
+        header_tag: "0.5 · АВТОПЕРЕКЛЮЧЕНИЕ",
+        layout: ShellLayout::LeftRail,
+        kind: SkinKind::Braun,
+        has_light: false,
+        dark: BRAUN_LIGHT,
+        light: Some(BRAUN_LIGHT),
+    },
+    SkinSpec {
+        id: "oscilloscope",
+        name: "Осциллограф",
+        subtitle: "Фосфорный канал ввода, тёмная тема",
+        header_tag: "0.5 · КАНАЛ ВВОДА",
+        layout: ShellLayout::LeftRail,
+        kind: SkinKind::Oscilloscope,
+        has_light: false,
+        dark: OSC_DARK,
+        light: None,
+    },
+    SkinSpec {
+        id: "eink",
+        name: "E-Ink",
+        subtitle: "Чёрно-белая бумага со штриховкой",
+        header_tag: "0.5",
+        layout: ShellLayout::LeftRail,
+        kind: SkinKind::EInk,
+        has_light: false,
+        dark: EINK_LIGHT,
+        light: Some(EINK_LIGHT),
+    },
+    SkinSpec {
+        id: "classic",
+        name: "Классика 0.5.10",
+        subtitle: "Прежний минималистичный интерфейс",
+        header_tag: "0.5",
+        layout: ShellLayout::Editorial,
+        kind: SkinKind::Classic,
+        has_light: true,
+        dark: CLASSIC_DARK,
+        light: Some(CLASSIC_LIGHT),
+    },
+];
+
+pub fn resolve(id: &str) -> &'static SkinSpec {
+    SKINS.iter().find(|s| s.id == id).unwrap_or(&SKINS[0])
+}
+
+pub fn tokens(spec: &SkinSpec, light: bool) -> SkinTokens {
+    if light {
+        if let Some(l) = spec.light {
+            return l;
+        }
+    }
+    spec.dark
+}
+
+pub fn apply_active(id: &str, light: bool) -> (&'static SkinSpec, SkinTokens) {
+    let spec = resolve(id);
+    let tok = tokens(spec, light);
+    theme::set_editorial(spec.layout == ShellLayout::Editorial);
+    theme::set_ui_style(theme::UiStyle {
+        card_radius: tok.card_radius,
+        btn_radius: tok.btn_radius,
+        border_w: tok.border_w,
+        heading: tok.heading,
+        toggle_shape: tok.toggle_shape,
+        text_segment: tok.text_segment,
+        segment_bg: tok.segment_bg,
+        segment_ink: tok.segment_ink,
+        panel_alt: tok.panel_alt,
+    });
+    (spec, tok)
+}
+
+pub fn visuals(ctx: &egui::Context, tok: &SkinTokens) {
+    let pal = tok.pal;
+    let mut v = if pal.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = pal.bg;
+    v.window_fill = pal.bg;
+    v.extreme_bg_color = pal.muted_bg;
+    v.faint_bg_color = tok.panel_alt;
+    v.window_shadow = egui::epaint::Shadow::NONE;
+    v.popup_shadow = egui::epaint::Shadow::NONE;
+    v.window_stroke = Stroke::new(tok.border_w, pal.line);
+    v.window_rounding = egui::Rounding::same(tok.radius);
+    v.menu_rounding = egui::Rounding::same(tok.radius);
+    v.selection.bg_fill = pal.acc_soft;
+    v.selection.stroke = Stroke::new(1.0, pal.acc);
+    v.hyperlink_color = pal.acc;
+    v.override_text_color = Some(pal.ink);
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.rounding = egui::Rounding::same(tok.btn_radius);
+        w.bg_fill = pal.muted_bg;
+        w.weak_bg_fill = pal.muted_bg;
+        w.bg_stroke = Stroke::new(tok.border_w, pal.line);
+        w.fg_stroke = Stroke::new(1.0, pal.ink);
+        w.expansion = 0.0;
+    }
+    v.widgets.hovered.bg_stroke = Stroke::new(tok.border_w, pal.line2);
+    v.widgets.active.bg_stroke = Stroke::new(tok.border_w, pal.acc);
+    ctx.set_visuals(v);
+}
+
+fn c32_to_u32(c: Color32) -> u32 {
+    ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | (c.b() as u32)
+}
+
+pub fn picker_look(skin_id: &str, light: bool) -> crate::picker::Look {
+    let spec = resolve(skin_id);
+    let tok = tokens(spec, light);
+    let p = tok.pal;
+    crate::picker::Look {
+        bg: c32_to_u32(p.bg),
+        line: c32_to_u32(p.line2),
+        ink: c32_to_u32(p.ink),
+        mute: c32_to_u32(p.mutd),
+        faint: c32_to_u32(p.faint),
+        acc: c32_to_u32(p.acc),
+        sel: c32_to_u32(if p.dark { tok.panel_alt } else { p.acc_soft }),
+        radius: tok.btn_radius,
+    }
+}

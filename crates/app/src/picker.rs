@@ -53,8 +53,21 @@ pub struct Look {
     pub radius: f32,
 }
 
+static ACTIVE_LOOK: std::sync::RwLock<Option<Look>> = std::sync::RwLock::new(None);
+
+pub fn set_look(look: Look) {
+    if let Ok(mut g) = ACTIVE_LOOK.write() {
+        *g = Some(look);
+    }
+}
+
 pub fn look() -> Look {
-    Look { bg: 0xFAFAF7, line: 0xE2E0D9, ink: 0x141416, mute: 0x7A7872, faint: 0xA8A69F, acc: 0x2440E0, sel: 0xFAFAF7, radius: 0.0 }
+    if let Ok(g) = ACTIVE_LOOK.read() {
+        if let Some(lk) = *g {
+            return lk;
+        }
+    }
+    Look { bg: 0x111213, line: 0x3A3C3E, ink: 0xFFFFFF, mute: 0x8A8C8F, faint: 0x6A6C6F, acc: 0xFFD500, sel: 0x18191B, radius: 0.0 }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

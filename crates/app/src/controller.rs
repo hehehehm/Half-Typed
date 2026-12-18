@@ -400,6 +400,7 @@ impl Controller {
                     }
                 }
                 self.engine.options = c.engine_options();
+                crate::picker::set_look(crate::gui::v5::skins::picker_look(&c.skin, c.light_theme));
                 self.config = c;
                 self.config_text = Some(text);
                 self.bad_text = None;

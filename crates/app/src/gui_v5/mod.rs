@@ -9,6 +9,8 @@ mod pages;
 mod v17;
 mod field;
 mod editorial;
+pub mod skins;
+mod shell;
 
 pub use calib::Calib;
 pub use copies::{copies_stale, inspect as inspect_copies, stale_reason};

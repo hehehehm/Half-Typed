@@ -361,7 +361,16 @@ impl App {
         });
         theme::card(ui, pal, |ui| {
             theme::card_title(ui, pal, "Оформление", None);
-            changed |= theme::toggle_row(ui, pal, "Светлая тема", &mut self.cfg.light_theme);
+            if self.skin_picker_v5(ui, pal) {
+                changed = true;
+            }
+            theme::row_sep(ui, pal);
+            let active_skin = super::skins::resolve(&self.cfg.skin);
+            if active_skin.has_light {
+                changed |= theme::toggle_row(ui, pal, "Светлая тема", &mut self.cfg.light_theme);
+            } else {
+                ui.label(egui::RichText::new(format!("Скин «{}» использует фиксированную палитру.", active_skin.name)).size(12.0).color(pal.mutd));
+            }
             theme::row_sep(ui, pal);
             if self.logo_row_v5(ui, pal) {
                 changed = true;

@@ -1706,7 +1706,7 @@ fn lang_name(l: Lang) -> &'static str {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        v5::Palette::editorial(self.cfg.light_theme).bg.to_normalized_gamma_f32()
+        v5::skins::tokens(v5::skins::resolve(&self.cfg.skin), self.cfg.light_theme).pal.bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -2145,4 +2145,4 @@ pub(crate) fn qr_image(text: &str) -> egui::ColorImage {
 }
 
 #[path = "gui_v5/mod.rs"]
-mod v5;
+pub(crate) mod v5;

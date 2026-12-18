@@ -47,7 +47,49 @@ pub struct Palette {
     pub dark: bool,
 }
 
+use super::skins::{HeadingFont, ToggleShape};
+
+#[derive(Clone, Copy)]
+pub struct UiStyle {
+    pub card_radius: f32,
+    pub btn_radius: f32,
+    pub border_w: f32,
+    pub heading: HeadingFont,
+    pub toggle_shape: ToggleShape,
+    pub text_segment: bool,
+    pub segment_bg: Color32,
+    pub segment_ink: Color32,
+    pub panel_alt: Color32,
+}
+
+impl Default for UiStyle {
+    fn default() -> Self {
+        Self {
+            card_radius: 0.0,
+            btn_radius: 0.0,
+            border_w: 1.0,
+            heading: HeadingFont::SansBold,
+            toggle_shape: ToggleShape::Block,
+            text_segment: false,
+            segment_bg: Color32::from_rgb(30, 32, 34),
+            segment_ink: Color32::from_rgb(138, 140, 143),
+            panel_alt: Color32::from_rgb(24, 25, 27),
+        }
+    }
+}
+
 static EDITORIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UI_STYLE: std::sync::RwLock<UiStyle> = std::sync::RwLock::new(UiStyle {
+    card_radius: 0.0,
+    btn_radius: 0.0,
+    border_w: 1.0,
+    heading: HeadingFont::SansBold,
+    toggle_shape: ToggleShape::Block,
+    text_segment: false,
+    segment_bg: Color32::from_rgb(30, 32, 34),
+    segment_ink: Color32::from_rgb(138, 140, 143),
+    panel_alt: Color32::from_rgb(24, 25, 27),
+});
 
 pub fn set_editorial(on: bool) {
     EDITORIAL.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -55,6 +97,16 @@ pub fn set_editorial(on: bool) {
 
 pub fn ed() -> bool {
     EDITORIAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_ui_style(style: UiStyle) {
+    if let Ok(mut g) = UI_STYLE.write() {
+        *g = style;
+    }
+}
+
+pub fn ui_style() -> UiStyle {
+    UI_STYLE.read().map(|g| *g).unwrap_or_default()
 }
 
 pub const ED_ACC: Color32 = Color32::from_rgb(36, 64, 224);
@@ -193,12 +245,11 @@ fn card_frame(pal: Palette) -> egui::Frame {
     if ed() {
         return egui::Frame::none().inner_margin(Margin::symmetric(0.0, 18.0));
     }
-    let fill = if pal.dark { Color32::from_rgba_unmultiplied(14, 14, 22, 120) } else { Color32::from_rgba_unmultiplied(248, 246, 238, 110) };
-    let _ = pal.card;
+    let st = ui_style();
     egui::Frame::none()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, pal.line))
-        .rounding(Rounding::same(CARD_R))
+        .fill(pal.card)
+        .stroke(Stroke::new(st.border_w, pal.line))
+        .rounding(Rounding::same(st.card_radius))
         .inner_margin(Margin::same(PAD))
 }
 
@@ -256,10 +307,20 @@ pub fn card_title(ui: &mut Ui, pal: Palette, title: &str, count: Option<usize>) 
         if ed() {
             ui.label(egui::RichText::new(title).font(serif(26.0)).color(pal.ink));
         } else {
-            ui.label(egui::RichText::new(title).size(16.0).strong().color(pal.ink));
+            let st = ui_style();
+            let f = match st.heading {
+                HeadingFont::SansBold => sans_b(17.0),
+                HeadingFont::MonoBold => mono_b(15.0),
+                HeadingFont::Serif => serif(20.0),
+            };
+            let label = match st.heading {
+                HeadingFont::MonoBold => title.to_uppercase(),
+                _ => title.to_owned(),
+            };
+            ui.label(egui::RichText::new(label).font(f).color(pal.ink));
         }
         if let Some(n) = count {
-            ui.label(egui::RichText::new(n.to_string()).size(14.0).color(pal.mutd));
+            ui.label(egui::RichText::new(n.to_string()).font(mono(13.0)).color(pal.mutd));
         }
     });
 }
@@ -321,26 +382,14 @@ pub fn primary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
 }
 
 pub fn primary_w(ui: &mut Ui, pal: Palette, text: &str, w: f32) -> egui::Response {
-    if ed() {
-        let r = ui.add(
-            egui::Button::new(egui::RichText::new(text).color(pal.on_acc).font(sans_b(14.0)))
-                .fill(pal.acc)
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(2.0))
-                .min_size(Vec2::new(w, ROW)),
-        );
-        if r.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        return r;
-    }
+    let br = btn_r();
     let hover_id = ui.next_auto_id();
     let hovered: bool = ui.ctx().data(|d| d.get_temp(hover_id)).unwrap_or(false);
     let r = ui.add(
-        egui::Button::new(egui::RichText::new(text).color(pal.on_acc).size(14.0).strong())
+        egui::Button::new(egui::RichText::new(text).color(pal.on_acc).font(sans_b(13.5)))
             .fill(if hovered { pal.acc_hover } else { pal.acc })
             .stroke(Stroke::NONE)
-            .rounding(Rounding::same(BTN_R))
+            .rounding(Rounding::same(br))
             .min_size(Vec2::new(w, ROW)),
     );
     ui.ctx().data_mut(|d| d.insert_temp(hover_id, r.hovered()));
@@ -351,11 +400,12 @@ pub fn primary_w(ui: &mut Ui, pal: Palette, text: &str, w: f32) -> egui::Respons
 }
 
 pub fn secondary(ui: &mut Ui, pal: Palette, text: &str) -> egui::Response {
+    let st = ui_style();
     let r = ui.add(
-        egui::Button::new(egui::RichText::new(text).color(pal.ink).size(14.0))
+        egui::Button::new(egui::RichText::new(text).color(pal.ink).size(13.5))
             .fill(pal.inset)
-            .stroke(Stroke::new(1.0, pal.line2))
-            .rounding(Rounding::same(if ed() { 2.0 } else { BTN_R }))
+            .stroke(Stroke::new(st.border_w, pal.line2))
+            .rounding(Rounding::same(btn_r()))
             .min_size(Vec2::new(0.0, ROW)),
     );
     if r.hovered() {
@@ -387,39 +437,69 @@ pub fn segment<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: &mut T, op
 }
 
 pub fn segment_pick<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: T, opts: &[(T, &str)]) -> Option<T> {
-    if ed() {
+    let st = ui_style();
+    if ed() || st.text_segment {
         return text_pick(ui, pal, value, opts, 14.0);
     }
-    let pad = 14.0;
+    let mut pad = 12.0;
+    let gap = 0.0;
     let h = 30.0;
-    let galleys: Vec<_> = opts
-        .iter()
-        .map(|(v, lab)| {
-            let on = value == *v;
-            let fg = if on { pal.on_acc } else { pal.mutd };
-            ui.fonts(|f| f.layout_no_wrap((*lab).to_owned(), font(13.0), fg))
-        })
-        .collect();
-    let total: f32 = galleys.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 6.0;
+    let layout = |ui: &Ui, size: f32| -> Vec<std::sync::Arc<egui::Galley>> {
+        opts.iter()
+            .map(|(v, lab)| {
+                let on = value == *v;
+                let fg = if on { pal.on_acc } else { st.segment_ink };
+                let f = if on { sans_b(size) } else { font(size) };
+                ui.fonts(|fnt| fnt.layout_no_wrap((*lab).to_owned(), f, fg))
+            })
+            .collect()
+    };
     let avail = ui.available_width();
-    let scale = if total > avail && total > 0.0 { (avail / total).max(0.5) } else { 1.0 };
+    let mut size = 12.5;
+    let mut galleys = layout(ui, size);
+    let measure = |gs: &[std::sync::Arc<egui::Galley>], pad: f32, gap: f32| -> f32 {
+        gs.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 4.0 + gap * (gs.len().saturating_sub(1)) as f32
+    };
+    if measure(&galleys, pad, gap) > avail {
+        pad = 8.0;
+    }
+    if measure(&galleys, pad, gap) > avail {
+        pad = 5.0;
+    }
+    if measure(&galleys, pad, gap) > avail {
+        let text_w: f32 = galleys.iter().map(|g| g.size().x).sum();
+        let fixed = 2.0 * pad * galleys.len() as f32 + 4.0;
+        if text_w > 0.0 && avail > fixed {
+            size = (12.5 * (avail - fixed) / text_w).clamp(8.0, 12.5);
+            galleys = layout(ui, size);
+        }
+    }
+    let mut total: f32 = measure(&galleys, pad, gap);
+    if total > avail && total > 0.0 {
+        size = (size * avail / total).max(6.0);
+        galleys = layout(ui, size);
+        total = measure(&galleys, pad, gap);
+    }
+    let scale = if total > avail && total > 0.0 { avail / total } else { 1.0 };
     let (outer, _) = ui.allocate_exact_size(Vec2::new(total * scale, h), egui::Sense::hover());
-    ui.painter().rect(outer, SEG_R, pal.inset, Stroke::new(1.0, pal.line));
-    let mut x = outer.left() + 3.0;
+    ui.painter().rect(outer, st.btn_radius, st.segment_bg, Stroke::new(st.border_w, pal.line));
+    let mut x = outer.left() + 2.0;
     let mut picked = None;
+    let inner_r = (st.btn_radius - 1.0).max(0.0);
     for (i, (v, _)) in opts.iter().enumerate() {
         let g = galleys[i].clone();
         let w = (g.size().x + 2.0 * pad) * scale;
-        let r = egui::Rect::from_min_size(egui::pos2(x, outer.top() + 3.0), Vec2::new(w, h - 6.0));
+        let r = egui::Rect::from_min_size(egui::pos2(x, outer.top() + 2.0), Vec2::new(w, h - 4.0));
         let resp = ui.interact(r, ui.id().with(("seg", i, opts.len(), outer.left() as i32, outer.top() as i32)), egui::Sense::click());
         let on = value == *v;
         if on {
-            ui.painter().rect_filled(r, 6.0, if resp.hovered() { pal.acc_hover } else { pal.acc });
+            ui.painter().rect_filled(r, inner_r, if resp.hovered() { pal.acc_hover } else { pal.acc });
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, 6.0, pal.line);
+            ui.painter().rect_filled(r, inner_r, pal.line);
         }
-        let fg = if on { pal.on_acc } else if resp.hovered() { pal.ink } else { pal.mutd };
-        ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+        let fg = if on { pal.on_acc } else if resp.hovered() { pal.ink } else { st.segment_ink };
+        let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+        painter.galley(r.center() - g.size() / 2.0, g, fg);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -460,13 +540,68 @@ pub fn stale_banner(ui: &mut Ui, pal: Palette, text: &str) {
 }
 
 
+pub fn paint_toggle(p: &egui::Painter, rect: egui::Rect, pal: Palette, on: bool, enabled: bool) {
+    let st = ui_style();
+    let lit = enabled && on;
+    match st.toggle_shape {
+        ToggleShape::Pill => {
+            let fill = if lit { pal.acc } else { pal.inset };
+            p.rect(rect, rect.height() / 2.0, fill, if lit { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
+            let r = (rect.height() - 8.0).max(6.0) / 2.0;
+            let x = if on { rect.right() - r - 4.0 } else { rect.left() + r + 4.0 };
+            p.circle_filled(egui::pos2(x, rect.center().y), r, if lit { pal.on_acc } else { pal.faint });
+        }
+        ToggleShape::Block => {
+            let fill = if lit { pal.acc } else { pal.inset };
+            p.rect(rect, st.btn_radius, fill, Stroke::new(st.border_w, if lit { pal.acc } else { pal.line2 }));
+            let pad = 3.0;
+            let kw = (rect.width() / 2.0 - pad * 1.5).max(10.0);
+            let kh = (rect.height() - pad * 2.0).max(10.0);
+            let kx = if on { rect.right() - kw - pad } else { rect.left() + pad };
+            let knob = egui::Rect::from_min_size(egui::pos2(kx, rect.top() + pad), Vec2::new(kw, kh));
+            p.rect_filled(knob, 0.0, if lit { pal.on_acc } else { pal.faint });
+        }
+        ToggleShape::Hatched => {
+            p.rect(rect, 0.0, pal.bg, Stroke::new(st.border_w, pal.ink));
+            let pad = 3.0;
+            let kw = (rect.width() / 2.0 - pad * 1.5).max(10.0);
+            let kh = (rect.height() - pad * 2.0).max(10.0);
+            if lit {
+                let mut x = rect.left() - rect.height();
+                while x < rect.right() {
+                    let x0 = x.max(rect.left() + 1.0);
+                    let y0 = rect.bottom() - 1.0 - (x0 - x);
+                    let x1 = (x + rect.height()).min(rect.right() - 1.0);
+                    let y1 = rect.bottom() - 1.0 - (x1 - x);
+                    if y0 >= rect.top() && y1 >= rect.top() && x1 > x0 {
+                        p.line_segment([egui::pos2(x0, y0), egui::pos2(x1, y1)], Stroke::new(1.0, pal.ink));
+                    }
+                    x += 5.0;
+                }
+            }
+            let kx = if on { rect.right() - kw - pad } else { rect.left() + pad };
+            let knob = egui::Rect::from_min_size(egui::pos2(kx, rect.top() + pad), Vec2::new(kw, kh));
+            p.rect_filled(knob, 0.0, pal.ink);
+        }
+        ToggleShape::Braun => {
+            p.rect(rect, 6.0, pal.inset, Stroke::new(1.0, pal.line2));
+            let pad = 3.0;
+            let kw = (rect.width() / 2.0 - pad * 1.5).max(12.0);
+            let kh = (rect.height() - pad * 2.0).max(12.0);
+            let kx = if on { rect.right() - kw - pad } else { rect.left() + pad };
+            let knob = egui::Rect::from_min_size(egui::pos2(kx, rect.top() + pad), Vec2::new(kw, kh));
+            p.rect(knob, 4.0, pal.card, Stroke::new(1.0, pal.line2));
+            if lit {
+                p.circle_filled(knob.center(), 3.5, pal.acc);
+            }
+        }
+    }
+}
+
 pub fn toggle(ui: &mut Ui, pal: Palette, on: &mut bool) -> bool {
-    let size = Vec2::new(44.0, 24.0);
+    let size = Vec2::new(50.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if *on { pal.acc } else { pal.inset };
-    ui.painter().rect(rect, 12.0, fill, if *on { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
-    let x = if *on { rect.right() - 12.0 } else { rect.left() + 12.0 };
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, if *on { pal.on_acc } else { pal.faint });
+    paint_toggle(ui.painter(), rect, pal, *on, ui.is_enabled());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -481,14 +616,10 @@ pub fn toggle(ui: &mut Ui, pal: Palette, on: &mut bool) -> bool {
 pub fn toggle_row(ui: &mut Ui, pal: Palette, label: &str, on: &mut bool) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, SET_ROW), egui::Sense::click());
-    let g = elide(ui, label, 14.0, pal.ink, (w - 60.0).max(40.0));
+    let g = elide(ui, label, 14.0, pal.ink, (w - 64.0).max(40.0));
     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, pal.ink);
-    let track = egui::Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), Vec2::new(44.0, 24.0));
-    let lit = ui.is_enabled() && *on;
-    let fill = if lit { pal.acc } else { pal.inset };
-    ui.painter().rect(track, 12.0, fill, if lit { Stroke::NONE } else { Stroke::new(1.0, pal.line2) });
-    let x = if *on { track.right() - 12.0 } else { track.left() + 12.0 };
-    ui.painter().circle_filled(egui::pos2(x, track.center().y), 8.0, if lit { pal.on_acc } else { pal.faint });
+    let track = egui::Rect::from_center_size(egui::pos2(rect.right() - 25.0, rect.center().y), Vec2::new(50.0, 26.0));
+    paint_toggle(ui.painter(), track, pal, *on, ui.is_enabled());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -672,9 +803,9 @@ pub fn text_pick<T: Copy + PartialEq>(ui: &mut Ui, pal: Palette, value: T, opts:
 }
 
 pub fn btn_r() -> f32 {
-    if ed() { 2.0 } else { BTN_R }
+    if ed() { 2.0 } else { ui_style().btn_radius }
 }
 
 pub fn card_r() -> f32 {
-    if ed() { 0.0 } else { CARD_R }
+    if ed() { 0.0 } else { ui_style().card_radius }
 }

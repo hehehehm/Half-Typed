@@ -264,9 +264,45 @@ mod win {
         BI_RGB, DIB_RGB_COLORS,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
     use windows_sys::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     };
+
+    static WIN_TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+    static LAST_FAIL_NOTIFY: Mutex<Option<Instant>> = Mutex::new(None);
+
+    pub fn notify_replace_failed() {
+        let hwnd = WIN_TRAY_HWND.load(Ordering::Relaxed) as HWND;
+        if hwnd.is_null() {
+            return;
+        }
+        if let Ok(mut guard) = LAST_FAIL_NOTIFY.lock() {
+            if guard.is_some_and(|t| t.elapsed() < Duration::from_secs(45)) {
+                return;
+            }
+            *guard = Some(Instant::now());
+        }
+        unsafe {
+            let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+            data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            data.hWnd = hwnd;
+            data.uID = 1;
+            data.uFlags = NIF_INFO;
+            data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+            let title = wide("Typed: не удалось вставить исправление");
+            for (i, ch) in title.iter().take(data.szInfoTitle.len() - 1).enumerate() {
+                data.szInfoTitle[i] = *ch;
+            }
+            let body = wide("Окно не приняло ввод (возможно, запущено от администратора). Включите запуск от администратора в Настройках.");
+            for (i, ch) in body.iter().take(data.szInfo.len() - 1).enumerate() {
+                data.szInfo[i] = *ch;
+            }
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, KillTimer, SetTimer, MSGFLT_ALLOW, WM_TIMER};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -317,6 +353,7 @@ mod win {
     }
 
     fn cleanup(hwnd: HWND) {
+        WIN_TRAY_HWND.store(0, Ordering::Relaxed);
         unsafe {
             let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TrayState;
             if !raw.is_null() {
@@ -600,6 +637,7 @@ mod win {
                 DestroyWindow(hwnd);
                 return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
             }
+            WIN_TRAY_HWND.store(hwnd as isize, Ordering::Relaxed);
             Ok(hwnd)
         }
     }
@@ -920,4 +958,9 @@ mod linux_tray {
             .ok()?;
         Some(TrayHandle { hwnd: 1, thread: Some(thread), rx: None })
     }
+}
+
+pub fn notify_replace_failed() {
+    #[cfg(windows)]
+    win::notify_replace_failed();
 }

@@ -17,9 +17,9 @@ impl App {
     pub(in crate::gui) fn draw_v5(&mut self, ctx: &egui::Context, focus: &Focus) {
         self.pull_corrections();
         if self.vault_popup {
-            theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
-            let pal = Palette::editorial(self.cfg.light_theme);
+            let (_spec, tok) = super::skins::apply_active(&self.cfg.skin, self.cfg.light_theme);
+            super::skins::visuals(ctx, &tok);
+            let pal = tok.pal;
             let pin_win = !self.v5.popup_recover && !self.vault.is_unlocked();
             let (win_w, margin) = if pin_win { (320.0, 20.0) } else { (420.0, 16.0) };
             let content_h = egui::CentralPanel::default()
@@ -46,9 +46,9 @@ impl App {
             return;
         }
         if self.panel_only {
-            theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
-            let pal = Palette::editorial(self.cfg.light_theme);
+            let (_spec, tok) = super::skins::apply_active(&self.cfg.skin, self.cfg.light_theme);
+            super::skins::visuals(ctx, &tok);
+            let pal = tok.pal;
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::none()
@@ -72,9 +72,10 @@ impl App {
         }
         self.catalog.poll(ctx);
         self.expire_pending_delete(ctx);
-        theme::set_editorial(true);
-        super::editorial::visuals(ctx, Palette::editorial(self.cfg.light_theme));
-        let pal = Palette::editorial(self.cfg.light_theme);
+        let (spec, tok) = super::skins::apply_active(&self.cfg.skin, self.cfg.light_theme);
+        super::skins::visuals(ctx, &tok);
+        let pal = tok.pal;
+        crate::picker::set_look(super::skins::picker_look(&self.cfg.skin, self.cfg.light_theme));
         if self.welcome_open {
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin::same(24.0)))
@@ -87,7 +88,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let mut go = None;
-        if let Some(t) = self.editorial_shell(ctx, focus) {
+        if let Some(t) = self.skin_shell(ctx, focus, spec, &tok) {
             if t == Tab::Vault {
                 self.v5.vault_pane = VaultPane::Main;
             }
@@ -1532,18 +1533,39 @@ impl App {
             self.summon_notice(ui, pal);
             ui.add_space(8.0);
         }
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
-            ui.painter().circle_filled(r.center(), 5.0, if self.cfg.paused { pal.mutd } else { pal.ok });
-            ui.label(egui::RichText::new(if self.cfg.paused { "Typed на паузе" } else { "Typed включён" }).size(16.0).strong().color(pal.ink));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut on = !self.cfg.paused;
-                if theme::toggle(ui, pal, &mut on) {
-                    self.cfg.paused = !on;
-                    self.save();
-                }
+        let spec = super::skins::resolve(&self.cfg.skin);
+        let tok = super::skins::tokens(spec, self.cfg.light_theme);
+        if spec.kind == super::skins::SkinKind::SwissBoard {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Typed").font(theme::sans_b(20.0)).color(pal.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut on = !self.cfg.paused;
+                    if theme::toggle(ui, pal, &mut on) {
+                        self.cfg.paused = !on;
+                        self.save();
+                    }
+                    let (st_t, st_c) = if self.cfg.paused { ("ПАУЗА", pal.mutd) } else { ("АКТИВЕН", pal.acc) };
+                    ui.label(egui::RichText::new(st_t).font(theme::mono_b(11.0)).color(st_c));
+                });
             });
-        });
+            let w = ui.available_width();
+            let (rule, _) = ui.allocate_exact_size(Vec2::new(w, 3.0), egui::Sense::hover());
+            ui.painter().rect_filled(rule, 0.0, tok.header_rule);
+            ui.add_space(6.0);
+        } else {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 5.0, if self.cfg.paused { pal.mutd } else { pal.ok });
+                ui.label(egui::RichText::new(if self.cfg.paused { "Typed на паузе" } else { "Typed включён" }).size(16.0).strong().color(pal.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut on = !self.cfg.paused;
+                    if theme::toggle(ui, pal, &mut on) {
+                        self.cfg.paused = !on;
+                        self.save();
+                    }
+                });
+            });
+        }
         ui.label(egui::RichText::new("Пауза отключает только исправление.").size(12.0).color(pal.mutd));
         ui.separator();
         let name = focus.app.as_deref().map(crate::icons::basename).unwrap_or("—");
@@ -1555,7 +1577,15 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            if let Some(pick) = theme::segment_pick(ui, pal, pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]) {
+            let mut chosen = None;
+            if spec.kind == super::skins::SkinKind::SwissBoard {
+                if super::shell::split_flap_lang(ui, pick, &tok, false, true) {
+                    chosen = Some(pick.other());
+                }
+            } else {
+                chosen = theme::segment_pick(ui, pal, pick, &[(Lang::Ru, "RU"), (Lang::En, "EN")]);
+            }
+            if let Some(pick) = chosen {
                 if let Some(app) = focus.app.clone() {
                     self.cfg.set_layout(&app, pick);
                     self.save();

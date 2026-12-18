@@ -963,6 +963,7 @@ fn flush() {
                 }
                 Err(e) => {
                     log::warn!("replacement skipped: {e}");
+                    crate::tray::notify_replace_failed();
                     false
                 }
             },

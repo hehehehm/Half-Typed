@@ -783,7 +783,11 @@ impl Engine {
                 let typed_read = lexicon::normalize(&reading(core, ts));
                 let other_read = lexicon::normalize(&reading(core, os));
                 let reason = |l: Lang| if l == main { MAIN_WORD } else { BACKUP_WORD };
-                if tl.is_common_short(&typed_read) || tl.is_kept_short(&typed_read) {
+                let prev_lang = self.last.as_ref().and_then(|d| layout::detect_script(&d.word));
+                if tl.is_common_short(&typed_read)
+                    || tl.is_kept_short(&typed_read)
+                    || (prev_lang == Some(ts) && tl.is_context_short(&typed_read))
+                {
                     return pick(&reading(core, ts), ts, reason(ts));
                 }
                 if ol.is_short(&other_read) {

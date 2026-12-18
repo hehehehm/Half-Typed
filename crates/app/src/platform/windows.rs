@@ -274,14 +274,7 @@ fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
         if tid == 0 {
             return (None, None);
         }
-        let focus = focus_window(hwnd);
-        let focus_tid = if !focus.is_null() {
-            let t = GetWindowThreadProcessId(focus, ptr::null_mut());
-            if t != 0 { t } else { tid }
-        } else {
-            tid
-        };
-        let lang = lang_of_hkl(GetKeyboardLayout(focus_tid));
+        let lang = lang_of_hkl(GetKeyboardLayout(tid));
         let mut app = None;
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if !h.is_null() {
@@ -306,25 +299,26 @@ fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
             log::warn!("no installed keyboard layout for {lang} (Settings → Time & language → Language)");
             return false;
         };
-        let root = if hwnd.is_null() { GetForegroundWindow() } else { hwnd };
+        let base = if hwnd.is_null() { GetForegroundWindow() } else { hwnd };
+        let root = if base.is_null() { base } else { GetAncestor(base, GA_ROOT) };
         if root.is_null() || IsIconic(root) != 0 || IsWindowVisible(root) == 0 {
             return false;
         }
-        let target = focus_window(root);
-        let target_tid = GetWindowThreadProcessId(target, ptr::null_mut());
-        if target_tid == 0 {
+        let root_tid = GetWindowThreadProcessId(root, ptr::null_mut());
+        if root_tid == 0 {
             return false;
         }
-        if lang_of_hkl(GetKeyboardLayout(target_tid)) == Some(lang) {
+        let target = focus_window(root);
+        let target_tid = if target.is_null() { 0 } else { GetWindowThreadProcessId(target, ptr::null_mut()) };
+        if lang_of_hkl(GetKeyboardLayout(root_tid)) == Some(lang) {
             return true;
         }
-        if PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0 {
-            return true;
+        let posted = PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
+        let mut child_posted = false;
+        if !target.is_null() && target != root && target_tid != 0 && target_tid != root_tid {
+            child_posted = PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
         }
-        if target != root {
-            return PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
-        }
-        false
+        posted || child_posted
     }
 }
 
@@ -451,6 +445,8 @@ fn match_hotkey(st: &State, vk: u32) -> Option<Input> {
     let code = vk_to_hotkey_code(vk)?;
     let (c, a, s, m) = combo_mods();
     if st.ctl.matches_undo_combo(code, c, a, s, m) {
+        Some(Input::Undo)
+    } else if vk == 0x5A && c && !a && !s && !m && st.ctl.has_fresh_fix() {
         Some(Input::Undo)
     } else if st.ctl.hotkey().matches_relaxed_shift(code, c, a, s, m) {
         Some(Input::Hotkey)
@@ -860,12 +856,20 @@ fn flush() {
     });
     for c in cmds {
         let ok = match &c {
-            Command::SwitchLayout(l) => switch_layout(*l),
+            Command::SwitchLayout(l) => {
+                STATE.with(|s| {
+                    if let Some(st) = s.borrow_mut().as_mut() {
+                        st.word_lang = None;
+                    }
+                });
+                switch_layout(*l)
+            }
             Command::Replace(r) => match replace(r, STATE.with(|s| s.borrow().as_ref().map(|st| st.ctl.switching_allowed()).unwrap_or(true))) {
                 Ok(()) => {
                     STATE.with(|s| {
                         if let Some(st) = s.borrow_mut().as_mut() {
                             st.ctl.replace_succeeded(r.target);
+                            st.word_lang = None;
                             if let Some((typed, fixed)) = st.ctl.take_last_correction() {
                                 if st.ctl.offer().is_none() && st.ctl.config.pick_mode == layout_keeper_core::PickMode::Off {
                                     crate::overlay::show_correction(&typed, &fixed);
@@ -933,6 +937,13 @@ fn tick() {
         if let Command::SwitchLayout(l) = c {
             let dest = if own { external_window(hwnd) } else { hwnd };
             switch_layout_for(dest, l);
+            STATE.with(|s| {
+                if let Ok(mut g) = s.try_borrow_mut() {
+                    if let Some(st) = g.as_mut() {
+                        st.word_lang = None;
+                    }
+                }
+            });
         }
     }
 }

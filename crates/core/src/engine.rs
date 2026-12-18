@@ -480,6 +480,16 @@ impl Engine {
         Some((Replacement { delete, insert, target: back }, undone))
     }
 
+    pub fn has_fresh_fix(&self) -> bool {
+        if !self.keys.is_empty() {
+            return false;
+        }
+        let Some(last) = self.last.as_ref() else {
+            return false;
+        };
+        last.fresh && (last.fix.is_some() || self.prior.iter().any(|d| d.fix.is_some()))
+    }
+
     pub fn undo_last(&mut self, _current_layout: Lang) -> Option<Replacement> {
         if !self.keys.is_empty() {
             return None;
@@ -699,55 +709,7 @@ impl Engine {
             return None;
         }
         self.shown.push(c);
-        self.probe(main)
-    }
-
-    fn probe(&mut self, main: Lang) -> Option<Replacement> {
-        if self.live != Live::Wait || !self.options.autocorrect {
-            return None;
-        }
-        if self.options.skip_tokens_with_digits && self.keys.iter().any(|s| s.c.is_ascii_digit()) {
-            return None;
-        }
-        if !self.options.never_correct.is_empty() {
-            let typed_prefix = never_key(&self.keys.iter().map(|s| s.c).collect::<String>());
-            if !typed_prefix.is_empty() && self.options.never_correct.iter().any(|w| w.starts_with(&typed_prefix)) {
-                return None;
-            }
-        }
-        let back = main.other();
-        let letters = self.keys.iter().filter(|&&s| read(s, main).is_alphabetic() || read(s, back).is_alphabetic()).count();
-        if letters < PREFIX_FROM {
-            return None;
-        }
-        let rm = lexicon::normalize(&reading(&self.keys, main));
-        if alive(lexicon::get(main), &self.options.user_words, &rm) {
-            return None;
-        }
-        let (lead, trail) = edges(&self.keys);
-        if lead + trail > 0 && lead < self.keys.len() {
-            let core = &self.keys[lead..self.keys.len() - trail];
-            let rc = lexicon::normalize(&reading(core, main));
-            if alive(lexicon::get(main), &self.options.user_words, &rc) {
-                return None;
-            }
-        }
-        let rb_cased = reading(&self.keys, back);
-        let rb = lexicon::normalize(&rb_cased);
-        if !alive(lexicon::get(back), &self.options.user_words, &rb) {
-            self.live = Live::Dead;
-            return None;
-        }
-        self.live = Live::Switched;
-        self.switched = Some(back);
-        let shown: String = self.shown.iter().collect();
-        if shown == rb_cased {
-            return None;
-        }
-        let rep = Replacement { delete: self.shown.len(), insert: rb_cased.clone(), target: back };
-        self.shown = rb_cased.chars().collect();
-        self.os = Some(back);
-        Some(rep)
+        None
     }
 
     fn verdict(&self, keys: &[Stroke], shown: &str, main: Lang, switched: Option<Lang>) -> Option<Verdict> {

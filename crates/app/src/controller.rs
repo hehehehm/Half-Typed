@@ -233,6 +233,10 @@ impl Controller {
         Some(pair)
     }
 
+    pub fn has_fresh_fix(&self) -> bool {
+        self.engine.has_fresh_fix()
+    }
+
     pub fn undo_hotkey(&self) -> Hotkey {
         self.config.undo_hotkey
     }

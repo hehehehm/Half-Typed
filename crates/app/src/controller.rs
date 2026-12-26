@@ -162,7 +162,7 @@ impl Controller {
     }
 
     fn make_offer(&mut self, kind: PickKind, typed: &str, applied: Option<&str>) {
-        let list = candidates::pick(&candidates::rank(typed, applied), 3);
+        let list = candidates::pick(&candidates::rank(typed, applied), 5);
         if list.len() < 2 {
             return;
         }
@@ -177,6 +177,9 @@ impl Controller {
             return;
         }
         let Some((typed, shown)) = self.engine.last_word() else { return };
+        if self.engine.is_banned(&typed) {
+            return;
+        }
         if corrected && typed != shown {
             match mode {
                 PickMode::Bar => self.make_offer(PickKind::Bar, &typed, Some(&shown)),
@@ -207,13 +210,15 @@ impl Controller {
                 return Some(vec![]);
             }
             (PickKind::List, Press::Choose) => o.active,
-            (PickKind::List, Press::Pick(i)) | (PickKind::Bar, Press::AltPick(i)) if i < n => i,
+            (PickKind::List, Press::Pick(i)) | (PickKind::Bar, Press::AltPick(i)) | (_, Press::Click(i)) if i < n => i,
             _ => return None,
         };
         let text = o.items[pick].clone();
         self.set_offer(None);
         let typed = self.engine.last_word().map(|w| w.0);
-        match self.engine.replace_last(&text).and_then(|r| self.guard(r)) {
+        let rep = self.engine.replace_last(&text).and_then(|r| self.guard(r));
+        self.save_learned();
+        match rep {
             Some(r) => {
                 self.replacement_pending = true;
                 if let Some(t) = typed.filter(|t| *t != text) {

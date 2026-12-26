@@ -32,6 +32,7 @@ pub struct Lexicon {
     short: HashSet<String>,
     common_short: HashSet<String>,
     short_rank: std::collections::HashMap<String, usize>,
+    word_rank: std::collections::HashMap<String, usize>,
     short_keep: HashSet<String>,
     context_short: HashSet<String>,
     hyphen: Vec<String>,
@@ -86,16 +87,20 @@ impl Lexicon {
         let freq = if lang == Lang::Ru { RU_WORDS } else { EN_WORDS };
         let common_short = lines(freq).take(COMMON_SHORT_RANK).filter(|w| w.chars().count() <= SHORT_MAX).collect();
         let mut short_rank = std::collections::HashMap::new();
+        let mut word_rank = std::collections::HashMap::new();
         for (i, w) in lines(freq).enumerate() {
+            let rank = i + 1;
             if w.chars().count() <= SHORT_MAX {
-                short_rank.entry(w).or_insert(i + 1);
+                short_rank.entry(w.clone()).or_insert(rank);
             }
+            word_rank.entry(w).or_insert(rank);
         }
         let short_keep = known.iter().filter(|w| w.chars().count() <= SHORT_MAX).cloned().collect();
         let context_short = ctx_short.iter().flat_map(|s| lines(s)).collect();
         Lexicon {
             common_short,
             short_rank,
+            word_rank,
             short_keep,
             context_short,
             lang,
@@ -153,8 +158,28 @@ impl Lexicon {
         range_has(&self.hyphen, p)
     }
 
+    pub fn word_rank(&self, w: &str) -> Option<usize> {
+        self.word_rank.get(w).copied()
+    }
+
+    pub fn is_proper_only(&self, w: &str) -> bool {
+        self.names.as_ref().is_some_and(|n| set_has(n, w)) && self.word_rank(w).is_none()
+    }
+
+    pub fn nearest_many(&self, w: &str, cap: u32, max: usize) -> Vec<(u32, String)> {
+        let mut hits = self.morph.nearest_many(w, cap);
+        hits.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| self.is_proper_only(&a.1).cmp(&self.is_proper_only(&b.1)))
+                .then_with(|| self.word_rank(&a.1).unwrap_or(usize::MAX).cmp(&self.word_rank(&b.1).unwrap_or(usize::MAX)))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        hits.truncate(max);
+        hits
+    }
+
     pub fn nearest(&self, w: &str, cap: u32) -> Option<(u32, String)> {
-        self.morph.nearest(w, cap)
+        self.nearest_many(w, cap, 1).into_iter().next()
     }
 
     pub fn nearest_hyphen(&self, w: &str, cap: u32) -> Option<(u32, String)> {

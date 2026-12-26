@@ -16,6 +16,7 @@ pub enum Press {
     Cancel,
     Pick(usize),
     AltPick(usize),
+    Click(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,13 +195,17 @@ pub const FOOT: &str = "Tab — следующий   Enter — выбрать   
 pub const KEEP: &str = "(оставить как есть)";
 
 pub fn render(o: &Offer, lk: &Look, s: f32) -> Canvas {
+    render_with_hits(o, lk, s).0
+}
+
+pub fn render_with_hits(o: &Offer, lk: &Look, s: f32) -> (Canvas, Vec<[i32; 4]>) {
     match o.kind {
         Kind::List => render_list(o, lk, s),
         Kind::Bar => render_bar(o, lk, s),
     }
 }
 
-fn render_list(o: &Offer, lk: &Look, s: f32) -> Canvas {
+fn render_list(o: &Offer, lk: &Look, s: f32) -> (Canvas, Vec<[i32; 4]>) {
     let fs = 15.0 * s;
     let row = 32.0 * s;
     let left = 40.0 * s;
@@ -217,6 +222,7 @@ fn render_list(o: &Offer, lk: &Look, s: f32) -> Canvas {
     let w = w.ceil() as usize;
     let h = (row * o.items.len() as f32 + foot_h + 8.0 * s).ceil() as usize;
     let mut c = Canvas::new(w, h, lk.bg);
+    let mut hits = Vec::with_capacity(o.items.len());
     let mut y = 4.0 * s;
     for (i, it) in o.items.iter().enumerate() {
         let on = i == o.active;
@@ -231,16 +237,17 @@ fn render_list(o: &Offer, lk: &Look, s: f32) -> Canvas {
         if i == o.original {
             c.text(left + tw + 8.0 * s, base, KEEP, Face::Sans, 13.0 * s, lk.mute);
         }
+        hits.push([0, y.floor() as i32, w as i32, (y + row).ceil() as i32]);
         y += row;
     }
     y += 4.0 * s;
     c.rect(1.0, y, w as f32 - 2.0, 1.0, lk.line);
     c.text(pad, y + foot_h / 2.0 + 4.0 * s, FOOT, Face::Sans, 11.5 * s, lk.mute);
     c.frame(0.0, 0.0, w as f32, h as f32, 1.0, lk.line);
-    c
+    (c, hits)
 }
 
-fn render_bar(o: &Offer, lk: &Look, s: f32) -> Canvas {
+fn render_bar(o: &Offer, lk: &Look, s: f32) -> (Canvas, Vec<[i32; 4]>) {
     let fs = 14.0 * s;
     let h = 32.0 * s;
     let pad = 14.0 * s;
@@ -256,15 +263,19 @@ fn render_bar(o: &Offer, lk: &Look, s: f32) -> Canvas {
     w += 22.0 * s + measure(&hint, Face::Mono, 12.0 * s) + pad;
     let (wi, hi) = (w.ceil() as usize, h.ceil() as usize);
     let mut c = Canvas::new(wi, hi, lk.bg);
+    let mut hits = Vec::with_capacity(o.items.len());
     let base = h / 2.0 + fs * 0.36;
     let mut x = pad;
     for (i, it) in o.items.iter().enumerate() {
         let on = i == o.active;
         let (face, col) = if on { (Face::Bold, lk.acc) } else if i == o.original { (Face::Sans, lk.mute) } else { (Face::Sans, lk.ink) };
+        let x0 = if i == 0 { 0 } else { (x - gap).floor() as i32 };
         let tw = c.text(x, base, it, face, fs, col);
         if on {
             c.rect(x, base + 4.0 * s, tw, (1.5 * s).max(1.0), lk.acc);
         }
+        let x1 = (x + tw + gap).ceil() as i32;
+        hits.push([x0, 0, x1, hi as i32]);
         x += tw;
         if i + 1 < o.items.len() {
             c.rect(x + gap, 9.0 * s, 1.0, h - 18.0 * s, lk.line);
@@ -274,7 +285,7 @@ fn render_bar(o: &Offer, lk: &Look, s: f32) -> Canvas {
     let hw = measure(&hint, Face::Mono, 12.0 * s);
     c.text(w - pad - hw, base, &hint, Face::Mono, 12.0 * s, lk.faint);
     c.frame(0.0, 0.0, wi as f32, hi as f32, 1.0, lk.line);
-    c
+    (c, hits)
 }
 
 pub fn write_png(c: &Canvas, path: &std::path::Path) -> Result<(), String> {
@@ -326,28 +337,42 @@ pub fn demo(dir: &std::path::Path, tag: &str) -> Result<(), String> {
 
 #[cfg(windows)]
 pub mod win {
-    use super::{look, render, Canvas, Offer};
+    use super::{look, render_with_hits, Canvas, Offer};
     use std::ptr;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         BeginPaint, EndPaint, InvalidateRect, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW, RegisterClassW, SetLayeredWindowAttributes,
-        SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE, PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-        SW_HIDE, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadCursorW, PeekMessageW, PostThreadMessageW, RegisterClassW,
+        SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, IDC_HAND, LWA_ALPHA, MA_NOACTIVATE,
+        PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     struct Shared {
         canvas: Option<(Canvas, i32, i32)>,
+        hits: Vec<[i32; 4]>,
         running: bool,
     }
 
-    static SHARED: Mutex<Shared> = Mutex::new(Shared { canvas: None, running: false });
+    static SHARED: Mutex<Shared> = Mutex::new(Shared { canvas: None, hits: Vec::new(), running: false });
     static VER: AtomicU64 = AtomicU64::new(0);
+    static CLICK_TID: AtomicU32 = AtomicU32::new(0);
+    static CLICK_MSG: AtomicU32 = AtomicU32::new(0);
+
+    pub fn set_click_target(tid: u32, msg: u32) {
+        CLICK_TID.store(tid, Ordering::SeqCst);
+        CLICK_MSG.store(msg, Ordering::SeqCst);
+    }
+
+    pub fn contains_screen_point(sx: i32, sy: i32) -> bool {
+        let Ok(g) = SHARED.lock() else { return false };
+        let Some((c, x, y)) = g.canvas.as_ref() else { return false };
+        sx >= *x && sx < *x + c.w as i32 && sy >= *y && sy < *y + c.h as i32
+    }
 
     pub struct Spot {
         pub left: i32,
@@ -358,7 +383,7 @@ pub mod win {
     }
 
     pub fn show(o: &Offer, at: &Spot) {
-        let c = render(o, &look(), at.scale);
+        let (c, hits) = render_with_hits(o, &look(), at.scale);
         let (w, h) = (c.w as i32, c.h as i32);
         let gap = (4.0 * at.scale) as i32;
         let mut x = at.left - (6.0 * at.scale) as i32;
@@ -371,6 +396,7 @@ pub mod win {
         let spawn = {
             let Ok(mut g) = SHARED.lock() else { return };
             g.canvas = Some((c, x, y));
+            g.hits = hits;
             VER.fetch_add(1, Ordering::SeqCst);
             !std::mem::replace(&mut g.running, true)
         };
@@ -381,6 +407,7 @@ pub mod win {
 
     pub fn hide() {
         if let Ok(mut g) = SHARED.lock() {
+            g.hits.clear();
             if g.canvas.take().is_some() {
                 VER.fetch_add(1, Ordering::SeqCst);
             }
@@ -398,14 +425,14 @@ pub mod win {
                 cbWndExtra: 0,
                 hInstance: hinst,
                 hIcon: ptr::null_mut(),
-                hCursor: ptr::null_mut(),
+                hCursor: LoadCursorW(ptr::null_mut(), IDC_HAND),
                 hbrBackground: ptr::null_mut(),
                 lpszMenuName: ptr::null(),
                 lpszClassName: class.as_ptr(),
             };
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
                 class.as_ptr(),
                 ptr::null(),
                 WS_POPUP,
@@ -473,7 +500,21 @@ pub mod win {
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match msg {
             WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-            WM_NCHITTEST => -1,
+            WM_LBUTTONDOWN => {
+                let x = (l & 0xFFFF) as i16 as i32;
+                let y = ((l >> 16) & 0xFFFF) as i16 as i32;
+                let hit = SHARED.lock().ok().and_then(|g| {
+                    g.hits.iter().position(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
+                });
+                if let Some(idx) = hit {
+                    let tid = CLICK_TID.load(Ordering::SeqCst);
+                    let m = CLICK_MSG.load(Ordering::SeqCst);
+                    if tid != 0 && m != 0 {
+                        PostThreadMessageW(tid, m, idx, 0);
+                    }
+                }
+                0
+            }
             WM_PAINT => {
                 let mut ps = std::mem::zeroed::<PAINTSTRUCT>();
                 let hdc = BeginPaint(hwnd, &mut ps);

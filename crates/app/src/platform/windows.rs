@@ -8,7 +8,9 @@ use std::ptr;
 use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, BOOL, HWND, LPARAM, LRESULT, WPARAM, INVALID_HANDLE_VALUE, POINT, RECT};
+use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -37,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, IsWindowVisible, GA_ROOT, GUI_CARETBLINKING, GUITHREADINFO, GWL_EXSTYLE, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     AllowSetForegroundWindow, ASFW_ANY, BringWindowToTop, PostMessageW, PostThreadMessageW, SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindow, ShowWindowAsync, SW_HIDE,
-    TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, SW_RESTORE, SW_SHOW, WH_KEYBOARD_LL,
+    TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, SW_RESTORE, SW_SHOW, WH_KEYBOARD_LL,
     WH_MOUSE_LL, WM_APP, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_CLOSE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
@@ -48,6 +50,7 @@ const LK_MAGIC: usize = 0x4C4B_5045;
 const WM_LK_FLUSH: u32 = WM_APP + 1;
 const WM_LK_SEL_DONE: u32 = WM_APP + 2;
 const WM_LK_SEED: u32 = WM_APP + 3;
+const WM_LK_PICK: u32 = WM_APP + 5;
 
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
 static HOOK_MOD: AtomicIsize = AtomicIsize::new(0);
@@ -264,6 +267,73 @@ unsafe fn find_hkl(lang: Lang) -> Option<HKL> {
     list[..n].iter().copied().find(|&h| lang_of_hkl(h) == Some(lang))
 }
 
+const CLSID_TF_INPUT_PROCESSOR_PROFILES: GUID = GUID {
+    data1: 0x33C53A50,
+    data2: 0xF456,
+    data3: 0x4884,
+    data4: [0xB0, 0x49, 0x85, 0xFD, 0x64, 0x3E, 0xCF, 0xED],
+};
+const IID_ITF_INPUT_PROCESSOR_PROFILE_MGR: GUID = GUID {
+    data1: 0x71C6E74C,
+    data2: 0x0F28,
+    data3: 0x11D8,
+    data4: [0xA8, 0x2A, 0x00, 0x06, 0x5B, 0x84, 0x43, 0x5C],
+};
+const GUID_NULL: GUID = GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] };
+const TF_PROFILETYPE_KEYBOARDLAYOUT: u32 = 2;
+const TF_IPPMF_FORSESSION: u32 = 0x20000000;
+const TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE: u32 = 0x00000004;
+const INPUTLANGCHANGE_SYSCHARSET: WPARAM = 1;
+
+#[repr(C)]
+struct TfProfileMgrVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    activate_profile: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        u32,
+        u16,
+        *const GUID,
+        *const GUID,
+        HKL,
+        u32,
+    ) -> HRESULT,
+}
+
+#[repr(C)]
+struct TfProfileMgr {
+    vtbl: *const TfProfileMgrVtbl,
+}
+
+unsafe fn tsf_activate_layout(hkl: HKL) -> bool {
+    let _ = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+    let mut raw: *mut std::ffi::c_void = ptr::null_mut();
+    let hr = CoCreateInstance(
+        &CLSID_TF_INPUT_PROCESSOR_PROFILES,
+        ptr::null_mut(),
+        CLSCTX_INPROC_SERVER,
+        &IID_ITF_INPUT_PROCESSOR_PROFILE_MGR,
+        &mut raw,
+    );
+    if hr < 0 || raw.is_null() {
+        return false;
+    }
+    let mgr = raw as *mut TfProfileMgr;
+    let langid = (hkl as usize & 0xFFFF) as u16;
+    let res = ((*(*mgr).vtbl).activate_profile)(
+        raw,
+        TF_PROFILETYPE_KEYBOARDLAYOUT,
+        langid,
+        &GUID_NULL,
+        &GUID_NULL,
+        hkl,
+        TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+    );
+    ((*(*mgr).vtbl).release)(raw);
+    res >= 0
+}
+
 fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
     unsafe {
         if hwnd.is_null() {
@@ -274,7 +344,10 @@ fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
         if tid == 0 {
             return (None, None);
         }
-        let lang = lang_of_hkl(GetKeyboardLayout(tid));
+        let focus = focus_window(hwnd);
+        let focus_tid = if !focus.is_null() { GetWindowThreadProcessId(focus, ptr::null_mut()) } else { 0 };
+        let lang = (if focus_tid != 0 { lang_of_hkl(GetKeyboardLayout(focus_tid)) } else { None })
+            .or_else(|| lang_of_hkl(GetKeyboardLayout(tid)));
         let mut app = None;
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if !h.is_null() {
@@ -310,15 +383,13 @@ fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
         }
         let target = focus_window(root);
         let target_tid = if target.is_null() { 0 } else { GetWindowThreadProcessId(target, ptr::null_mut()) };
-        if lang_of_hkl(GetKeyboardLayout(root_tid)) == Some(lang) {
-            return true;
-        }
-        let posted = PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
+        let tsf_ok = tsf_activate_layout(hkl);
+        let posted = PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
         let mut child_posted = false;
-        if !target.is_null() && target != root && target_tid != 0 && target_tid != root_tid {
-            child_posted = PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, hkl as LPARAM) != 0;
+        if !target.is_null() && target != root && target_tid != 0 {
+            child_posted = PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
         }
-        posted || child_posted
+        tsf_ok || posted || child_posted
     }
 }
 
@@ -654,7 +725,7 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
                 if unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0 && us.is_ascii_alphabetic() {
                     us = if us.is_ascii_uppercase() { us.to_ascii_lowercase() } else { us.to_ascii_uppercase() };
                 }
-                if us.is_alphabetic() && st.word_lang.is_none() {
+                if layout::is_word_char(us) && st.word_lang.is_none() {
                     st.word_lang = live_layout().or_else(|| st.ctl.current_layout());
                 }
                 let c = match st.word_lang.or_else(live_layout).or_else(|| st.ctl.current_layout()) {
@@ -824,6 +895,12 @@ fn on_seed(lparam: LPARAM) {
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && matches!(wparam as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        if wparam as u32 == WM_LBUTTONDOWN && lparam != 0 {
+            let pt = (*(lparam as *const MSLLHOOKSTRUCT)).pt;
+            if crate::picker::win::contains_screen_point(pt.x, pt.y) {
+                return CallNextHookEx(ptr::null_mut(), code, wparam, lparam);
+            }
+        }
         let _ = std::panic::catch_unwind(|| {
             STATE.with(|s| {
                 if let Ok(mut g) = s.try_borrow_mut() {
@@ -1248,6 +1325,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
     unsafe {
         let thread_id = GetCurrentThreadId();
         DAEMON_THREAD.store(thread_id, std::sync::atomic::Ordering::SeqCst);
+        crate::picker::win::set_click_target(thread_id, WM_LK_PICK);
         STATE.with(|s| {
             *s.borrow_mut() =
                 Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None, picker_gen: 0 })
@@ -1270,6 +1348,20 @@ pub fn run(ctl: Controller) -> Result<(), String> {
             match msg.message {
                 WM_LK_FLUSH => pump(),
                 WM_LK_SEED => on_seed(msg.lParam),
+                WM_LK_PICK => {
+                    let idx = msg.wParam as usize;
+                    STATE.with(|s| {
+                        if let Ok(mut g) = s.try_borrow_mut() {
+                            if let Some(st) = g.as_mut() {
+                                if let Some(cmds) = st.ctl.offer_press(Press::Click(idx)) {
+                                    sync_picker(st);
+                                    st.pending.extend(cmds);
+                                }
+                            }
+                        }
+                    });
+                    pump();
+                }
                 WM_LK_SEL_DONE => {
                     let lang = if msg.wParam == 2 { Lang::Ru } else { Lang::En };
                     if switch_layout(lang) {

@@ -421,8 +421,6 @@ pub struct Config {
     pub typo_level: TypoLevel,
     #[serde(default)]
     pub never_typo_fix: Vec<String>,
-    #[serde(default)]
-    pub undone_once: Vec<String>,
     #[serde(default = "default_true")]
     pub use_context: bool,
     #[serde(default = "default_true")]
@@ -487,7 +485,6 @@ impl Default for Config {
             never_correct: Vec::new(),
             typo_level: TypoLevel::default(),
             never_typo_fix: Vec::new(),
-            undone_once: Vec::new(),
             use_context: true,
             fix_missing_spaces: true,
             run_as_admin: false,
@@ -954,7 +951,6 @@ impl Config {
             fix_typos: self.fix_typos,
             never_correct: self.never_correct.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
             never_typo: self.never_typo_fix.iter().map(|w| crate::engine::never_key(w)).filter(|w| !w.is_empty()).collect(),
-            undone_once: self.undone_once.iter().cloned().collect(),
             undo_on_backspace: self.undo_on_backspace,
             boldness: self.boldness,
         }
@@ -976,26 +972,8 @@ impl Config {
     pub fn apply_learn(&mut self, l: &crate::engine::Learned) -> bool {
         use crate::engine::Learned;
         match l {
-            Learned::NeverCorrect(w) => {
-                let key = crate::engine::never_key(w);
-                self.undone_once.retain(|u| u != &key);
-                self.add_never_correct(w)
-            }
-            Learned::NeverTypo(w) => {
-                let key = format!("typo:{}", crate::engine::never_key(w));
-                self.undone_once.retain(|u| u != &key);
-                self.add_never_typo(w)
-            }
-            Learned::UndoneOnce(key) => {
-                if self.undone_once.contains(key) {
-                    return false;
-                }
-                self.undone_once.push(key.clone());
-                if self.undone_once.len() > UNDONE_ONCE_MAX {
-                    self.undone_once.remove(0);
-                }
-                true
-            }
+            Learned::NeverCorrect(w) => self.add_never_correct(w),
+            Learned::NeverTypo(w) => self.add_never_typo(w),
         }
     }
 
@@ -1008,8 +986,6 @@ impl Config {
         true
     }
 }
-
-pub const UNDONE_ONCE_MAX: usize = 200;
 
 pub fn normalize_app_id(id: &str) -> String {
     id.trim().to_lowercase()

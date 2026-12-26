@@ -10,8 +10,8 @@ static EN_AFF: &str = include_str!("../data/hunspell/en_US.aff");
 static EN_DIC: &str = include_str!("../data/hunspell/en_US.dic");
 
 pub const UNIT: u32 = 16;
-const PEN_GAP: u32 = 1;
-const PEN_FAR: u32 = 2;
+pub const PEN_GAP: u32 = 1;
+pub const PEN_FAR: u32 = 2;
 
 #[derive(Clone)]
 enum Slot {
@@ -257,6 +257,80 @@ impl Morph {
         let f: &Fst<Vec<u8>> = self.bases.as_fst();
         s.walk(f, f.root(), 0);
         s.best.map(|(c, f)| (c, word(&f)))
+    }
+
+    pub fn nearest_many(&self, w: &str, cap: u32) -> Vec<(u32, String)> {
+        let Some(target) = key(w) else { return Vec::new() };
+        let mut s = SearchMany {
+            m: self,
+            w: &target,
+            cap,
+            rows: vec![(0..=target.len() as u32).map(|i| i * (UNIT + PEN_GAP)).collect()],
+            path: Vec::new(),
+            found: HashMap::new(),
+        };
+        let f: &Fst<Vec<u8>> = self.bases.as_fst();
+        s.walk(f, f.root(), 0);
+        s.found.into_iter().map(|(f, c)| (c, word(&f))).collect()
+    }
+}
+
+struct SearchMany<'a> {
+    m: &'a Morph,
+    w: &'a [u8],
+    cap: u32,
+    rows: Vec<Vec<u32>>,
+    path: Vec<u8>,
+    found: HashMap<Vec<u8>, u32>,
+}
+
+impl SearchMany<'_> {
+    fn walk(&mut self, f: &Fst<Vec<u8>>, node: Node, out: u64) {
+        if node.is_final() {
+            let id = out + node.final_output().value();
+            self.finish(id as usize);
+        }
+        let limit = (self.cap + 1) * UNIT;
+        for t in node.transitions() {
+            if self.path.len() >= self.w.len() + self.cap as usize {
+                break;
+            }
+            let row = next_row(&self.rows, &self.path, t.inp, self.w);
+            if row.iter().copied().min().unwrap_or(u32::MAX) >= limit {
+                continue;
+            }
+            self.rows.push(row);
+            self.path.push(t.inp);
+            self.walk(f, f.node(t.addr), out + t.out.value());
+            self.path.pop();
+            self.rows.pop();
+        }
+    }
+
+    fn finish(&mut self, set: usize) {
+        let limit = (self.cap + 1) * UNIT;
+        let row = self.rows.last().expect("row").clone();
+        let n = self.w.len();
+        for &a in &self.m.sets[set] {
+            let add = &self.m.adds[a as usize];
+            let mut cost = u32::MAX;
+            for (i, &r) in row.iter().enumerate() {
+                if r >= limit {
+                    continue;
+                }
+                let d = r + dist(&self.w[i..n], add, limit - r);
+                cost = cost.min(d);
+            }
+            if cost >= limit {
+                continue;
+            }
+            let mut form = self.path.clone();
+            form.extend_from_slice(add);
+            if form == self.w {
+                continue;
+            }
+            self.found.entry(form).and_modify(|c| *c = (*c).min(cost)).or_insert(cost);
+        }
     }
 }
 

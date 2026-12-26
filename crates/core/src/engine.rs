@@ -29,7 +29,6 @@ pub struct EngineOptions {
     pub fix_typos: bool,
     pub never_correct: HashSet<String>,
     pub never_typo: HashSet<String>,
-    pub undone_once: HashSet<String>,
     pub undo_on_backspace: bool,
     pub boldness: Boldness,
 }
@@ -45,7 +44,6 @@ impl Default for EngineOptions {
             fix_typos: true,
             never_correct: HashSet::new(),
             never_typo: HashSet::new(),
-            undone_once: HashSet::new(),
             undo_on_backspace: true,
             boldness: Boldness::Typical,
         }
@@ -78,7 +76,6 @@ pub enum Decision {
 pub enum Learned {
     NeverCorrect(String),
     NeverTypo(String),
-    UndoneOnce(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,9 +379,13 @@ impl Engine {
             insert: format!("{text}{}", last.boundary),
             target,
         };
+        let mut reverted: Option<(String, bool)> = None;
         let typed = last.fix.as_ref().map(|f| f.typed.clone()).unwrap_or_else(|| last.word.clone());
         if typed == text {
-            last.fix = None;
+            if let Some(fix) = last.fix.take() {
+                reverted = Some((fix.typed, fix.typo));
+                last.protected = true;
+            }
         } else if last.fix.is_none() {
             let back = layout::detect_script(&typed).unwrap_or(target);
             last.fix = Some(Fix { typed: typed.clone(), typed_boundary: last.boundary.chars().take(1).collect(), back, typo: false });
@@ -392,6 +393,9 @@ impl Engine {
         last.word = text.to_string();
         last.fresh = false;
         self.os = Some(target);
+        if let Some((w, typo)) = reverted {
+            self.ban_undone(&w, typo);
+        }
         Some(rep)
     }
 
@@ -424,28 +428,26 @@ impl Engine {
         !self.keys.is_empty() && is_joiner(s.c)
     }
 
-    fn remember(&mut self, word: &str) {
+    pub fn is_banned(&self, word: &str) -> bool {
         let key = never_key(word);
-        self.options.undone_once.remove(&key);
-        if !key.is_empty() && self.options.never_correct.insert(key.clone()) {
-            self.learned.push(Learned::NeverCorrect(key));
-        }
+        !key.is_empty() && (self.options.never_correct.contains(&key) || self.options.never_typo.contains(&key))
     }
 
-    fn count_undo(&mut self, word: &str, typo: bool) {
+    fn ban_undone(&mut self, word: &str, typo: bool) {
         let key = never_key(word);
         if key.is_empty() {
             return;
         }
-        self.options.undone_once.remove(&key);
-        self.options.undone_once.remove(&format!("typo:{key}"));
-        if typo {
-            if self.options.never_typo.insert(key.clone()) {
-                self.learned.push(Learned::NeverTypo(key));
-            }
-        } else {
-            self.remember(&key);
+        if self.options.never_correct.insert(key.clone()) {
+            self.learned.push(Learned::NeverCorrect(key.clone()));
         }
+        if typo && self.options.never_typo.insert(key.clone()) {
+            self.learned.push(Learned::NeverTypo(key));
+        }
+    }
+
+    fn count_undo(&mut self, word: &str, typo: bool) {
+        self.ban_undone(word, typo);
     }
 
     fn restore(&mut self) -> Option<(Replacement, Vec<(String, bool)>)> {
@@ -496,10 +498,7 @@ impl Engine {
         }
         let (rep, undone) = self.restore()?;
         for (typed, typo) in undone {
-            if typo {
-                self.count_undo(&typed, true);
-            }
-            self.remember(&typed);
+            self.ban_undone(&typed, typo);
         }
         Some(rep)
     }
@@ -509,29 +508,65 @@ impl Engine {
             return None;
         }
         if !self.keys.is_empty() {
-            let text: String = self.shown.iter().collect();
+            let glued = self.last.as_ref().is_some_and(|l| !l.boundary.chars().any(|c| c.is_whitespace() || c.is_control()));
+            let mut text = String::new();
+            if glued {
+                for d in self.prior.drain(..) {
+                    text.push_str(&d.word);
+                    text.push_str(&d.boundary);
+                }
+                if let Some(l) = self.last.take() {
+                    text.push_str(&l.word);
+                    text.push_str(&l.boundary);
+                }
+            }
+            for &c in &self.shown {
+                text.push(c);
+            }
             let from = layout::detect_script(&text).unwrap_or(current_layout);
             let to = from.other();
             let conv = layout::convert(&text, from);
-            let rep = Replacement { delete: self.shown.len(), insert: conv.clone(), target: to };
-            self.shown = conv.chars().collect();
+            let rep = Replacement { delete: text.chars().count(), insert: conv.clone(), target: to };
+            self.keys.clear();
+            self.shown.clear();
+            for c in conv.chars() {
+                self.keys.push(Stroke { c, t: to });
+                self.shown.push(c);
+            }
+            self.word_main = Some(to);
             self.switched = Some(to);
             self.live = Live::Switched;
             self.os = Some(to);
             return Some(rep);
         }
-        let last = self.last.as_mut()?;
-        let from = layout::detect_script(&last.word).unwrap_or(current_layout);
+        let last = self.last.take()?;
+        let mut prefix = String::new();
+        for d in self.prior.drain(..) {
+            prefix.push_str(&d.word);
+            prefix.push_str(&d.boundary);
+        }
+        let ws_pos = last.boundary.char_indices().find(|&(_, c)| c.is_whitespace() || c.is_control()).map(|(i, _)| i);
+        let (glued_tail, trail_boundary) = match ws_pos {
+            Some(i) => (&last.boundary[..i], last.boundary[i..].to_string()),
+            None => (last.boundary.as_str(), String::new()),
+        };
+        let word_part = format!("{prefix}{}{glued_tail}", last.word);
+        let from = layout::detect_script(&word_part).unwrap_or(current_layout);
         let to = from.other();
-        let conv = layout::convert(&last.word, from);
+        let conv = layout::convert(&word_part, from);
         let rep = Replacement {
-            delete: last.word.chars().count() + last.boundary.chars().count(),
-            insert: format!("{conv}{}", last.boundary),
+            delete: word_part.chars().count() + trail_boundary.chars().count(),
+            insert: format!("{conv}{trail_boundary}"),
             target: to,
         };
-        last.fix = Some(Fix { typed: last.word.clone(), typed_boundary: last.boundary.chars().take(1).collect(), back: from, typo: false });
-        last.word = conv;
-        last.fresh = false;
+        let typed_boundary: String = trail_boundary.chars().take(1).collect();
+        self.last = Some(Done {
+            word: conv,
+            boundary: trail_boundary,
+            fix: Some(Fix { typed: word_part, typed_boundary, back: from, typo: false }),
+            fresh: false,
+            protected: false,
+        });
         self.os = Some(to);
         Some(rep)
     }
@@ -580,7 +615,7 @@ impl Engine {
 
     pub fn seed(&mut self, left: &str, right: Option<char>) {
         self.reset();
-        let tail: Vec<char> = left.chars().rev().take_while(|&c| c.is_alphabetic() || c.is_ascii_digit() || is_joiner(c)).collect();
+        let tail: Vec<char> = left.chars().rev().take_while(|&c| layout::is_word_char(c) || is_joiner(c)).collect();
         let word: String = tail.into_iter().rev().skip_while(|&c| is_joiner(c)).collect();
         if word.is_empty() {
             return;
@@ -828,9 +863,7 @@ impl Engine {
             if known(lb, &rb) {
                 return pick(&rb_cased, back, BACKUP_WORD);
             }
-            let is_alive = alive(lm, &o.user_words, &rm);
-            let allow_typo = !is_alive || o.boldness == Boldness::Bold;
-            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && allow_typo && !known(lm, &rm) && !known(lb, &rb) {
+            if o.fix_typos && !mixed(core) && !o.never_typo.contains(&never_key(&typed)) && !known(lm, &rm) && !known(lb, &rb) {
                 let script = typed_script(core);
                 let langs: Vec<Lang> = match switched {
                     Some(l) => vec![l],
@@ -841,9 +874,6 @@ impl Engine {
                 for l in langs {
                     let w = if l == main { &rm } else { &rb };
                     if let Some((d, f)) = fix_typo(lexicon::get(l), &o.user_words, w, o.boldness) {
-                        if is_alive && d > morph::UNIT {
-                            continue;
-                        }
                         if found.as_ref().map_or(true, |b| d < b.0) {
                             found = Some((d, f, l));
                         }

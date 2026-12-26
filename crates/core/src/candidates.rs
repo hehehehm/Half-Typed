@@ -1,5 +1,6 @@
 use crate::layout::{self, Lang};
 use crate::lexicon::{self, normalize};
+use crate::morph;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -135,20 +136,39 @@ pub fn rank(typed: &str, applied: Option<&str>) -> Vec<Candidate> {
             continue;
         }
         if let Some(l) = layout::detect_script(&n) {
-            if let Some((d, w)) = lexicon::get(l).nearest(&n, 2) {
-                add(&mut out, shape(src, &w), Kind::Typo, 20 + d.min(50));
+            let lex = lexicon::get(l);
+            let n_len = n.chars().count();
+            let mut hits = lex.nearest_many(&n, 2, 32);
+            if let Some(best_d) = hits.first().map(|h| h.0) {
+                let ceiling = best_d.saturating_add(morph::PEN_FAR + morph::PEN_GAP);
+                hits.retain(|(d, _)| *d <= ceiling);
+                hits.sort_by(|a, b| {
+                    let sa = a.1.chars().count() == n_len;
+                    let sb = b.1.chars().count() == n_len;
+                    let ea = if sa { a.0.saturating_sub(1) } else { a.0 };
+                    let eb = if sb { b.0.saturating_sub(1) } else { b.0 };
+                    ea.cmp(&eb)
+                        .then_with(|| sb.cmp(&sa))
+                        .then_with(|| lex.is_proper_only(&a.1).cmp(&lex.is_proper_only(&b.1)))
+                        .then_with(|| lex.word_rank(&a.1).unwrap_or(usize::MAX).cmp(&lex.word_rank(&b.1).unwrap_or(usize::MAX)))
+                        .then_with(|| a.1.cmp(&b.1))
+                });
+                for (rank_i, (d, w)) in hits.into_iter().take(5).enumerate() {
+                    let eff = if w.chars().count() == n_len { d.saturating_sub(1) } else { d };
+                    add(&mut out, shape(src, &w), Kind::Typo, 20 + eff.min(50) * 4 + rank_i as u32);
+                }
             }
         }
     }
     let head = out.iter().min_by_key(|c| c.score).map(|c| c.text.clone());
     if let Some(h) = head {
         for (i, (cost, w)) in edits(&h).into_iter().take(3).enumerate() {
-            add(&mut out, shape(&h, &w), Kind::Typo, 30 + cost * 2 + i as u32);
+            add(&mut out, shape(&h, &w), Kind::Typo, 260 + cost * 2 + i as u32);
         }
     }
     out.retain(|c| normalize(&c.text) != normalize(typed));
     out.sort_by(|a, b| a.score.cmp(&b.score).then(a.text.cmp(&b.text)));
-    out.truncate(4);
+    out.truncate(5);
     out.push(Candidate { text: typed.to_string(), kind: Kind::Original, score: u32::MAX });
     out
 }
@@ -168,10 +188,21 @@ pub fn doubtful(typed: &str, applied: Option<&str>) -> bool {
     let conv = from.map(|f| layout::convert(typed, f)).unwrap_or_default();
     let typed_word = is_word(typed).is_some();
     let conv_word = is_word(&conv).is_some();
+    let close_typos = |s: &str| -> bool {
+        let n = normalize(s);
+        if n.chars().count() < 3 {
+            return false;
+        }
+        let Some(l) = layout::detect_script(&n) else { return false };
+        let hits = lexicon::get(l).nearest_many(&n, 2, 4);
+        let Some((best_d, _)) = hits.first() else { return false };
+        let ceiling = best_d.saturating_add(morph::PEN_FAR + morph::PEN_GAP);
+        hits.iter().filter(|(d, _)| *d <= ceiling).count() >= 2
+    };
     match applied {
         Some(a) if a != typed => {
             let a_word = is_word(a).is_some();
-            typed_word || !a_word || (a != conv && conv_word)
+            typed_word || !a_word || (a != conv && conv_word) || (!conv_word && close_typos(typed))
         }
         _ => conv_word && typed_word,
     }

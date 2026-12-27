@@ -274,7 +274,9 @@ impl App {
                 ui.label(egui::RichText::new("Пока пусто.").size(14.0).color(pal.mutd));
             }
             let mut drop = None;
-            chip_row(ui, pal, &list, &mut drop);
+            ui.push_id(("word-group", which), |ui| {
+                chip_row(ui, pal, &list, &mut drop);
+            });
             if let Some(w) = drop {
                 let slot = match which {
                     0 => &mut self.cfg.custom_words,
@@ -1288,8 +1290,8 @@ fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut 
 
 fn chip_row(ui: &mut egui::Ui, pal: Palette, items: &[String], drop: &mut Option<String>) {
     theme::wrap_row(ui, |ui| {
-        for item in items {
-            let (_, removed) = theme::chip(ui, pal, item, None);
+        for (i, item) in items.iter().enumerate() {
+            let (_, removed) = ui.push_id(i, |ui| theme::chip(ui, pal, item, None)).inner;
             if removed {
                 *drop = Some(item.clone());
             }

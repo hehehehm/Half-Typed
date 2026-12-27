@@ -348,8 +348,11 @@ pub fn chip(ui: &mut Ui, pal: Palette, text: &str, active: Option<&str>) -> (boo
     let max_text = (ui.available_width().max(120.0) - 42.0).max(40.0);
     let galley = elide(ui, &label, 13.0, pal.ink, max_text);
     let w = 10.0 + galley.size().x + 6.0 + 12.0 + 10.0;
-    let (rect, body) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::click());
-    let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(16.0));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::hover());
+    let x_w = 26.0_f32.min(rect.width());
+    let xr = egui::Rect::from_min_max(egui::pos2(rect.right() - x_w, rect.top()), rect.right_bottom());
+    let body_rect = egui::Rect::from_min_max(rect.min, egui::pos2(xr.left(), rect.bottom()));
+    let body = ui.interact(body_rect, ui.id().with(("chip-body", text)), egui::Sense::click());
     let xresp = ui.interact(xr, ui.id().with(("chip-x", text)), egui::Sense::click());
     ui.painter().rect(rect, if ed() { 2.0 } else { 14.0 }, pal.muted_bg, Stroke::new(1.0, pal.line));
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, pal.ink);

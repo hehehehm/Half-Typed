@@ -5,7 +5,8 @@ use layout_keeper_core::{layout, HotkeyCode, Key, Lang, Replacement};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ptr;
-use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use std::time::Instant;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::core::{GUID, HRESULT};
@@ -51,12 +52,15 @@ const WM_LK_FLUSH: u32 = WM_APP + 1;
 const WM_LK_SEL_DONE: u32 = WM_APP + 2;
 const WM_LK_SEED: u32 = WM_APP + 3;
 const WM_LK_PICK: u32 = WM_APP + 5;
+const WM_LK_TICK: u32 = WM_APP + 6;
 
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
 static HOOK_MOD: AtomicIsize = AtomicIsize::new(0);
 static LAST_KB: AtomicU32 = AtomicU32::new(0);
 static LAST_REINSTALL: AtomicU32 = AtomicU32::new(0);
 static KEY_SEQ: AtomicU64 = AtomicU64::new(0);
+static PENDING_TICK: AtomicBool = AtomicBool::new(false);
+static USER_LAYOUT_SWITCH: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy)]
 struct Deferred {
@@ -149,6 +153,15 @@ struct State {
     swallow_up: Option<u32>,
     word_lang: Option<Lang>,
     picker_gen: u64,
+    pending_switch: Option<PendingSwitch>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingSwitch {
+    hwnd: isize,
+    lang: Lang,
+    since: Instant,
+    tries: u8,
 }
 
 thread_local! {
@@ -381,15 +394,30 @@ fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
         if root_tid == 0 {
             return false;
         }
-        let target = focus_window(root);
-        let target_tid = if target.is_null() { 0 } else { GetWindowThreadProcessId(target, ptr::null_mut()) };
         let tsf_ok = tsf_activate_layout(hkl);
-        let posted = PostMessageW(root, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
-        let mut child_posted = false;
-        if !target.is_null() && target != root && target_tid != 0 {
-            child_posted = PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
+        let mut targets: Vec<HWND> = vec![root];
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(root_tid, &mut info) != 0 {
+            for w in [info.hwndFocus, info.hwndActive, info.hwndCaret] {
+                if !w.is_null() && IsWindow(w) != 0 && !targets.contains(&w) {
+                    targets.push(w);
+                }
+            }
         }
-        tsf_ok || posted || child_posted
+        let focus = focus_window(root);
+        if !focus.is_null() && IsWindow(focus) != 0 && !targets.contains(&focus) {
+            targets.push(focus);
+        }
+        let fg = GetForegroundWindow();
+        if !fg.is_null() && GetAncestor(fg, GA_ROOT) == root && !targets.contains(&fg) {
+            targets.push(fg);
+        }
+        let mut posted = false;
+        for w in targets {
+            posted |= PostMessageW(w, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
+        }
+        tsf_ok || posted
     }
 }
 
@@ -659,6 +687,8 @@ fn handle_key(st: &mut State, vk: u32, down: bool) -> bool {
     }
     if down && user_layout_chord(vk) {
         st.ctl.user_switched_layout();
+        st.pending_switch = None;
+        USER_LAYOUT_SWITCH.store(true, Ordering::SeqCst);
     }
     if !down || is_modifier(vk) {
         return false;
@@ -988,7 +1018,62 @@ fn flush() {
     }
 }
 
+fn request_tick() {
+    PENDING_TICK.store(true, Ordering::SeqCst);
+    let tid = DAEMON_THREAD.load(Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            PostThreadMessageW(tid, WM_LK_TICK, 0, 0);
+        }
+    }
+}
+
+fn state_busy() -> bool {
+    STATE.with(|s| s.try_borrow_mut().is_err())
+}
+
+fn drive_pending_switch(hwnd: HWND) {
+    let user = USER_LAYOUT_SWITCH.swap(false, Ordering::SeqCst);
+    let pending = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.pending_switch));
+    let Some(p) = pending else { return };
+    let same = !hwnd.is_null() && hwnd as isize == p.hwnd;
+    let current = if same { foreground_for(hwnd).1 } else { None };
+    let step = crate::controller::pending_switch_step(same, current, p.lang, p.since.elapsed().as_millis() as u64, p.tries, user);
+    match step {
+        crate::controller::PendingStep::Retry => {
+            switch_layout_for(hwnd, p.lang);
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    if let Some(cur) = st.pending_switch.as_mut() {
+                        cur.tries = cur.tries.saturating_add(1);
+                    }
+                }
+            });
+        }
+        crate::controller::PendingStep::Confirmed | crate::controller::PendingStep::Drop => {
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.pending_switch = None;
+                }
+            });
+        }
+    }
+}
+
+fn arm_pending_switch(hwnd: HWND, lang: Lang) {
+    if hwnd.is_null() {
+        return;
+    }
+    USER_LAYOUT_SWITCH.store(false, Ordering::SeqCst);
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.pending_switch = Some(PendingSwitch { hwnd: hwnd as isize, lang, since: Instant::now(), tries: 1 });
+        }
+    });
+}
+
 fn tick() {
+    PENDING_TICK.store(false, Ordering::SeqCst);
     let hwnd = target_window();
     let (app, lang) = foreground_for(hwnd);
     let own = app.as_deref().is_some_and(crate::controller::is_own_app);
@@ -1010,10 +1095,13 @@ fn tick() {
     if super::win_secure::active() {
         return;
     }
+    let mut switched = false;
     for c in cmds {
         if let Command::SwitchLayout(l) = c {
             let dest = if own { external_window(hwnd) } else { hwnd };
             switch_layout_for(dest, l);
+            arm_pending_switch(dest, l);
+            switched = true;
             STATE.with(|s| {
                 if let Ok(mut g) = s.try_borrow_mut() {
                     if let Some(st) = g.as_mut() {
@@ -1022,6 +1110,10 @@ fn tick() {
                 }
             });
         }
+    }
+    if !switched {
+        let dest = if own { external_window(hwnd) } else { hwnd };
+        drive_pending_switch(dest);
     }
 }
 
@@ -1037,8 +1129,9 @@ fn external_window(current: HWND) -> HWND {
 }
 
 unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {
-    let busy = STATE.with(|s| s.try_borrow_mut().is_err());
-    if !busy {
+    if state_busy() {
+        request_tick();
+    } else {
         tick();
     }
 }
@@ -1057,15 +1150,22 @@ unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, w: HWND, 
         Err(_) => false,
     };
     if changed {
-        STATE.with(|s| {
-            if let Ok(mut g) = s.try_borrow_mut() {
+        let busy = STATE.with(|s| match s.try_borrow_mut() {
+            Ok(mut g) => {
                 if let Some(st) = g.as_mut() {
                     st.word_lang = None;
                     st.ctl.context_changed();
                     sync_picker(st);
                 }
+                false
             }
+            Err(_) => true,
         });
+        if busy {
+            request_tick();
+        } else {
+            tick();
+        }
     }
 }
 
@@ -1328,7 +1428,7 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         crate::picker::win::set_click_target(thread_id, WM_LK_PICK);
         STATE.with(|s| {
             *s.borrow_mut() =
-                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None, picker_gen: 0 })
+                Some(State { ctl, pending: vec![], thread_id, lshift: false, rshift: false, swallow_up: None, word_lang: None, picker_gen: 0, pending_switch: None })
         });
         let hmod = GetModuleHandleW(ptr::null());
         HOOK_MOD.store(hmod as isize, Ordering::SeqCst);
@@ -1372,11 +1472,21 @@ pub fn run(ctl: Controller) -> Result<(), String> {
                         });
                     }
                 }
+                WM_LK_TICK => {
+                    if state_busy() {
+                        PENDING_TICK.store(true, Ordering::SeqCst);
+                    } else {
+                        tick();
+                    }
+                }
                 WM_TIMER => {
                     pump();
                     sync_picker_now();
                     watchdog();
                     tick();
+                    if PENDING_TICK.swap(false, Ordering::SeqCst) && !state_busy() {
+                        tick();
+                    }
                     if let Some(t) = &tray {
                         STATE.with(|s| {
                             if let Some(st) = s.borrow().as_ref() {

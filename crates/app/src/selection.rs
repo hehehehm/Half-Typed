@@ -62,15 +62,11 @@ fn add_word(keys: &impl Keys) -> Result<String, String> {
     }
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let saved = cb.get_text().ok();
-    let text = copy_text(&mut cb, keys).filter(|s| !looks_like_line_copy(s));
-    match &saved {
-        Some(s) => {
-            let _ = cb.set_text(s.clone());
-        }
-        None => {
-            let _ = cb.clear();
-        }
-    }
+    let seq = clipboard_seq();
+    let copied = copy_text(&mut cb, keys);
+    let mutated = copied.mutated || clipboard_changed(seq);
+    let text = copied.text.filter(|s| !looks_like_line_copy(s));
+    restore_clipboard(&mut cb, &saved, mutated);
     let word = text.as_deref().and_then(pick_word).ok_or_else(|| "выделите одно слово".to_string())?;
     layout_keeper_core::userdict::classify(&word).map_err(|e| e.message_ru().to_string())?;
     let path = layout_keeper_core::Config::default_path();
@@ -96,19 +92,81 @@ fn wait_modifiers_released(keys: &impl Keys) -> bool {
     true
 }
 
-fn copy_text(cb: &mut arboard::Clipboard, keys: &impl Keys) -> Option<String> {
-    let _ = cb.clear();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Copied {
+    pub text: Option<String>,
+    pub mutated: bool,
+}
+
+#[cfg(windows)]
+fn clipboard_seq() -> Option<u32> {
+    Some(unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+}
+
+#[cfg(not(windows))]
+fn clipboard_seq() -> Option<u32> {
+    None
+}
+
+fn clipboard_changed(before: Option<u32>) -> bool {
+    match (before, clipboard_seq()) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyWatch {
+    Waiting,
+    Copied,
+}
+
+pub(crate) fn copy_watch(seq_before: Option<u32>, seq_now: Option<u32>, marker_set: bool, marker: &str, before_text: Option<&str>, now_text: Option<&str>) -> CopyWatch {
+    if let (Some(a), Some(b)) = (seq_before, seq_now) {
+        return if a != b { CopyWatch::Copied } else { CopyWatch::Waiting };
+    }
+    match now_text {
+        Some(t) if marker_set && t == marker => CopyWatch::Waiting,
+        Some(t) if !marker_set && before_text == Some(t) => CopyWatch::Waiting,
+        Some(t) if !t.is_empty() => CopyWatch::Copied,
+        _ => CopyWatch::Waiting,
+    }
+}
+
+const COPY_MARKER: &str = "\u{2063}typed-copy-probe\u{2063}";
+
+fn copy_text(cb: &mut arboard::Clipboard, keys: &impl Keys) -> Copied {
+    let seq_before = clipboard_seq();
+    let before_text = cb.get_text().ok();
+    let marker_set = seq_before.is_none() && cb.set_text(COPY_MARKER).is_ok();
+    let marker_written = marker_set;
     keys.copy();
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(400) {
         std::thread::sleep(Duration::from_millis(20));
-        if let Ok(s) = cb.get_text() {
-            if !s.is_empty() {
-                return Some(s);
-            }
+        let now_text = cb.get_text().ok();
+        if copy_watch(seq_before, clipboard_seq(), marker_set, COPY_MARKER, before_text.as_deref(), now_text.as_deref()) == CopyWatch::Copied {
+            let text = now_text.filter(|s| !s.is_empty() && !(marker_set && s == COPY_MARKER));
+            return Copied { text, mutated: true };
         }
     }
-    None
+    Copied { text: None, mutated: marker_written || clipboard_changed(seq_before) }
+}
+
+fn restore_clipboard(cb: &mut arboard::Clipboard, saved: &Option<String>, mutated: bool) {
+    if !mutated {
+        return;
+    }
+    for _ in 0..8 {
+        let ok = match saved {
+            Some(s) => cb.set_text(s.clone()).is_ok(),
+            None => cb.clear().is_ok(),
+        };
+        if ok {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn looks_like_line_copy(s: &str) -> bool {
@@ -121,31 +179,35 @@ fn run(keys: &impl Keys) -> Result<(), String> {
     }
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let saved = cb.get_text().ok();
-    let restore = |cb: &mut arboard::Clipboard| {
-        match &saved {
-            Some(s) => { let _ = cb.set_text(s.clone()); }
-            None => { let _ = cb.clear(); }
-        }
-    };
-    let mut text = copy_text(&mut cb, keys).filter(|s| !looks_like_line_copy(s));
+    let seq = clipboard_seq();
+    let mut mutated = false;
+    let mut copied = copy_text(&mut cb, keys);
+    mutated |= copied.mutated;
+    let mut text = copied.text.filter(|s| !looks_like_line_copy(s));
     if text.is_none() {
         keys.select_word_left();
         std::thread::sleep(Duration::from_millis(40));
-        text = copy_text(&mut cb, keys).filter(|s| !looks_like_line_copy(s));
+        copied = copy_text(&mut cb, keys);
+        mutated |= copied.mutated;
+        text = copied.text.filter(|s| !looks_like_line_copy(s));
     }
+    mutated |= clipboard_changed(seq);
     let Some(text) = text else {
-        restore(&mut cb);
+        restore_clipboard(&mut cb, &saved, mutated);
         return Err("nothing selected".into());
     };
     let Some((out, target)) = layout::convert_text(&text) else {
-        restore(&mut cb);
+        restore_clipboard(&mut cb, &saved, mutated);
         return Err("selection has no letters".into());
     };
-    cb.set_text(out).map_err(|e| { restore(&mut cb); e.to_string() })?;
+    if let Err(e) = cb.set_text(out) {
+        restore_clipboard(&mut cb, &saved, true);
+        return Err(e.to_string());
+    }
     std::thread::sleep(Duration::from_millis(30));
     keys.paste();
     std::thread::sleep(Duration::from_millis(300));
-    restore(&mut cb);
+    restore_clipboard(&mut cb, &saved, true);
     keys.done(target);
     log::debug!("converted selection of {} chars to {target}", text.chars().count());
     Ok(())
@@ -161,5 +223,22 @@ mod tests {
         assert_eq!(pick_word("kubectl").as_deref(), Some("kubectl"));
         assert_eq!(pick_word("two words"), None);
         assert_eq!(pick_word("  "), None);
+    }
+
+    #[test]
+    fn windows_copy_counts_only_when_clipboard_sequence_changes() {
+        use super::{copy_watch, CopyWatch};
+        assert_eq!(copy_watch(Some(7), Some(7), false, "m", Some("старое"), Some("старое")), CopyWatch::Waiting);
+        assert_eq!(copy_watch(Some(7), Some(8), false, "m", Some("старое"), Some("старое")), CopyWatch::Copied);
+        assert_eq!(copy_watch(Some(7), Some(8), false, "m", None, None), CopyWatch::Copied);
+    }
+
+    #[test]
+    fn marker_copy_ignores_previous_clipboard_text() {
+        use super::{copy_watch, CopyWatch};
+        assert_eq!(copy_watch(None, None, true, "m", Some("старое"), Some("m")), CopyWatch::Waiting);
+        assert_eq!(copy_watch(None, None, true, "m", Some("старое"), Some("старое")), CopyWatch::Copied);
+        assert_eq!(copy_watch(None, None, false, "m", Some("старое"), Some("старое")), CopyWatch::Waiting);
+        assert_eq!(copy_watch(None, None, false, "m", Some("старое"), Some("новое")), CopyWatch::Copied);
     }
 }

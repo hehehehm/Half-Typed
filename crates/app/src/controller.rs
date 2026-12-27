@@ -685,6 +685,23 @@ fn request_path(config: Option<&std::path::Path>) -> Option<PathBuf> {
     Some(config?.with_file_name("layout-request"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingStep {
+    Confirmed,
+    Drop,
+    Retry,
+}
+
+pub fn pending_switch_step(same_window: bool, current: Option<Lang>, want: Lang, elapsed_ms: u64, tries: u8, user_switched: bool) -> PendingStep {
+    if user_switched || !same_window || elapsed_ms > 600 || tries >= 5 {
+        return PendingStep::Drop;
+    }
+    if current == Some(want) {
+        return PendingStep::Confirmed;
+    }
+    PendingStep::Retry
+}
+
 pub fn request_layout(config: &std::path::Path, app: &str, lang: Lang) {
     let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let body = format!("{nonce}\t{}\t{app}\n", lang.code());
@@ -1046,5 +1063,17 @@ mod activation_tests {
         c.set_window(1);
         let cmds = c.tick(Some("appx.exe"), Some(Lang::En));
         assert!(cmds.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::Ru))));
+    }
+
+    #[test]
+    fn pending_switch_retries_until_confirmed_and_stops_for_user_or_timeout() {
+        use super::{pending_switch_step, PendingStep};
+        assert_eq!(pending_switch_step(true, Some(Lang::En), Lang::Ru, 40, 1, false), PendingStep::Retry);
+        assert_eq!(pending_switch_step(true, None, Lang::Ru, 40, 1, false), PendingStep::Retry);
+        assert_eq!(pending_switch_step(true, Some(Lang::Ru), Lang::Ru, 40, 2, false), PendingStep::Confirmed);
+        assert_eq!(pending_switch_step(false, Some(Lang::En), Lang::Ru, 40, 1, false), PendingStep::Drop);
+        assert_eq!(pending_switch_step(true, Some(Lang::En), Lang::Ru, 700, 1, false), PendingStep::Drop);
+        assert_eq!(pending_switch_step(true, Some(Lang::En), Lang::Ru, 40, 5, false), PendingStep::Drop);
+        assert_eq!(pending_switch_step(true, Some(Lang::En), Lang::Ru, 40, 1, true), PendingStep::Drop);
     }
 }

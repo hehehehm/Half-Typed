@@ -584,9 +584,7 @@ impl Controller {
             self.hands_off = false;
         }
         if self.hands_off && matches!(input, Input::Key { .. }) {
-            self.engine.reset();
             self.hands_off_since = Some(Instant::now());
-            return vec![];
         }
         if self.config.paused && matches!(input, Input::Key { .. }) {
             self.engine.reset();
@@ -622,6 +620,8 @@ impl Controller {
         };
         match rep {
             Some(r) => {
+                self.hands_off = false;
+                self.hands_off_since = None;
                 self.replacement_pending = true;
                 if matches!(input, Input::Key { .. } | Input::Hotkey) {
                     if let Some((typed, fixed)) = self.engine.last_correction() {
@@ -849,6 +849,26 @@ mod activation_tests {
         c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
         c.on_input(Input::Key { key: Key::Char(' '), modifiers: false });
         assert!(c.hands_off);
+    }
+
+    #[test]
+    fn hands_off_still_autocorrects_wrong_layout_words() {
+        let mut cfg = Config::default();
+        cfg.set_layout("d:\\grok bot\\grok bot.exe", Lang::Ru);
+        cfg.boldness = layout_keeper_core::Boldness::Cautious;
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("d:\\grok bot\\grok bot.exe"), Some(Lang::En));
+        c.layout = Some(Lang::En);
+        c.user_switched_layout();
+        assert!(c.hands_off);
+        let cmds = type_word(&mut c, "hf,jnftn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "работает ")), "{cmds:?}");
+        assert!(!c.hands_off);
+        let cmds2 = type_word(&mut c, ",kznm! ");
+        assert!(cmds2.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "блять!")), "{cmds2:?}");
+        let cmds3 = type_word(&mut c, "xbybnm ");
+        assert!(cmds3.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "чинить ")), "{cmds3:?}");
     }
 
     fn type_word(c: &mut Controller, w: &str) -> Vec<Command> {

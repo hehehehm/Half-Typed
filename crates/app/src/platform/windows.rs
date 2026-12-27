@@ -257,6 +257,16 @@ fn foreground() -> (Option<String>, Option<Lang>) {
 }
 
 unsafe fn focus_window(hwnd: HWND) -> HWND {
+    let root = if hwnd.is_null() { ptr::null_mut() } else { GetAncestor(hwnd, GA_ROOT) };
+    let mut fg_info: GUITHREADINFO = std::mem::zeroed();
+    fg_info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    if GetGUIThreadInfo(0, &mut fg_info) != 0 {
+        for w in [fg_info.hwndFocus, fg_info.hwndCaret, fg_info.hwndActive] {
+            if !w.is_null() && IsWindow(w) != 0 && (root.is_null() || GetAncestor(w, GA_ROOT) == root) {
+                return w;
+            }
+        }
+    }
     let mut info: GUITHREADINFO = std::mem::zeroed();
     info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
     let tid = if hwnd.is_null() { 0 } else { GetWindowThreadProcessId(hwnd, ptr::null_mut()) };
@@ -330,6 +340,7 @@ unsafe fn tsf_activate_layout(hkl: HKL) -> bool {
         &mut raw,
     );
     if hr < 0 || raw.is_null() {
+        log::warn!("TSF CoCreateInstance failed: hr=0x{:08x}", hr as u32);
         return false;
     }
     let mgr = raw as *mut TfProfileMgr;
@@ -344,7 +355,11 @@ unsafe fn tsf_activate_layout(hkl: HKL) -> bool {
         TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
     );
     ((*(*mgr).vtbl).release)(raw);
-    res >= 0
+    if res < 0 {
+        log::warn!("TSF ActivateProfile failed: hr=0x{:08x} hkl=0x{:x}", res as u32, hkl as usize);
+        return false;
+    }
+    true
 }
 
 fn foreground_for(hwnd: HWND) -> (Option<String>, Option<Lang>) {
@@ -396,6 +411,15 @@ fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
         }
         let tsf_ok = tsf_activate_layout(hkl);
         let mut targets: Vec<HWND> = vec![root];
+        let mut fg_info: GUITHREADINFO = std::mem::zeroed();
+        fg_info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(0, &mut fg_info) != 0 {
+            for w in [fg_info.hwndFocus, fg_info.hwndActive, fg_info.hwndCaret] {
+                if !w.is_null() && IsWindow(w) != 0 && GetAncestor(w, GA_ROOT) == root && !targets.contains(&w) {
+                    targets.push(w);
+                }
+            }
+        }
         let mut info: GUITHREADINFO = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
         if GetGUIThreadInfo(root_tid, &mut info) != 0 {
@@ -414,8 +438,13 @@ fn switch_layout_for(hwnd: HWND, lang: Lang) -> bool {
             targets.push(fg);
         }
         let mut posted = false;
-        for w in targets {
-            posted |= PostMessageW(w, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
+        for w in &targets {
+            posted |= PostMessageW(*w, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, hkl as LPARAM) != 0;
+        }
+        if !tsf_ok && !posted {
+            log::warn!("switch_layout_for({lang}) failed: targets={} err={}", targets.len(), GetLastError());
+        } else {
+            log::debug!("switch_layout_for({lang}): tsf_ok={tsf_ok} posted={posted} targets={}", targets.len());
         }
         tsf_ok || posted
     }
@@ -470,7 +499,11 @@ fn replace(r: &Replacement, allow_switch: bool) -> Result<(), String> {
     }
     let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
     let complete = sent as usize == inputs.len();
-    if complete && allow_switch { switch_layout(r.target); }
+    if complete && allow_switch {
+        let dest = target_window();
+        switch_layout_for(dest, r.target);
+        arm_pending_switch(dest, r.target);
+    }
     let physical = STATE.with(|s| s.borrow().as_ref().map(|st| [st.lshift, st.rshift]).unwrap_or([held[0], held[1]]));
     let restore: Vec<INPUT> = [VK_LSHIFT, VK_RSHIFT].into_iter().zip([held[0], held[1]]).zip(physical)
         .filter_map(|((vk, was_down), still_down)| {
@@ -969,7 +1002,10 @@ fn flush() {
                         st.word_lang = None;
                     }
                 });
-                switch_layout(*l)
+                let dest = target_window();
+                let ok = switch_layout_for(dest, *l);
+                arm_pending_switch(dest, *l);
+                ok
             }
             Command::Replace(r) => match replace(r, STATE.with(|s| s.borrow().as_ref().map(|st| st.ctl.switching_allowed()).unwrap_or(true))) {
                 Ok(()) => {
@@ -1050,7 +1086,17 @@ fn drive_pending_switch(hwnd: HWND) {
                 }
             });
         }
-        crate::controller::PendingStep::Confirmed | crate::controller::PendingStep::Drop => {
+        crate::controller::PendingStep::Confirmed => {
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.pending_switch = None;
+                }
+            });
+        }
+        crate::controller::PendingStep::Drop => {
+            if same && !user && current != Some(p.lang) {
+                log::warn!("layout switch to {} did not stick after {} tries (current={:?})", p.lang, p.tries, current);
+            }
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
                     st.pending_switch = None;
@@ -1150,12 +1196,17 @@ unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, w: HWND, 
         Err(_) => false,
     };
     if changed {
+        let same_root = !w.is_null() && GetAncestor(w, GA_ROOT) == target_window();
+        let recent_kb = GetTickCount().wrapping_sub(LAST_KB.load(Ordering::Relaxed)) < 250;
         let busy = STATE.with(|s| match s.try_borrow_mut() {
             Ok(mut g) => {
                 if let Some(st) = g.as_mut() {
-                    st.word_lang = None;
-                    st.ctl.context_changed();
-                    sync_picker(st);
+                    let mid_word = same_root && recent_kb && st.ctl.current_word_len() > 0;
+                    if !mid_word {
+                        st.word_lang = None;
+                        st.ctl.context_changed();
+                        sync_picker(st);
+                    }
                 }
                 false
             }

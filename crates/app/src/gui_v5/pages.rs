@@ -1290,8 +1290,8 @@ fn program_row(ui: &mut egui::Ui, pal: Palette, id: &str, lang: Lang, set: &mut 
 
 fn chip_row(ui: &mut egui::Ui, pal: Palette, items: &[String], drop: &mut Option<String>) {
     theme::wrap_row(ui, |ui| {
-        for (i, item) in items.iter().enumerate() {
-            let (_, removed) = ui.push_id(i, |ui| theme::chip(ui, pal, item, None)).inner;
+        for item in items {
+            let (_, removed) = theme::chip(ui, pal, item, None);
             if removed {
                 *drop = Some(item.clone());
             }

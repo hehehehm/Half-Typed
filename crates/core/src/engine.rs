@@ -433,6 +433,16 @@ impl Engine {
         !key.is_empty() && (self.options.never_correct.contains(&key) || self.options.never_typo.contains(&key))
     }
 
+    pub fn remember_never_correct(&mut self, word: &str) {
+        let key = never_key(word);
+        if key.is_empty() {
+            return;
+        }
+        if self.options.never_correct.insert(key.clone()) {
+            self.learned.push(Learned::NeverCorrect(key));
+        }
+    }
+
     fn ban_undone(&mut self, word: &str, typo: bool) {
         let key = never_key(word);
         if key.is_empty() {

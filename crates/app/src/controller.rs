@@ -36,7 +36,7 @@ pub struct Controller {
     apply_since: Option<Instant>,
     self_switch: Option<Lang>,
     hands_off: bool,
-    hands_off_since: Option<Instant>,
+    hands_off_seen_other: bool,
     own_focus: bool,
     layout_hold: Option<(Lang, u8)>,
     replacement_pending: bool,
@@ -74,7 +74,7 @@ impl Controller {
             apply_since: None,
             self_switch: None,
             hands_off: false,
-            hands_off_since: None,
+            hands_off_seen_other: false,
             own_focus: false,
             layout_hold: None,
             replacement_pending: false,
@@ -215,6 +215,7 @@ impl Controller {
         };
         let text = o.items[pick].clone();
         self.set_offer(None);
+        self.engine.remember_never_correct(&text);
         let typed = self.engine.last_word().map(|w| w.0);
         let rep = self.engine.replace_last(&text).and_then(|r| self.guard(r));
         self.save_learned();
@@ -423,13 +424,48 @@ impl Controller {
         }
     }
 
+    fn pinned_lang(&self) -> Option<Lang> {
+        self.app.as_deref().and_then(|a| self.config.layout_for(a))
+    }
+
     fn refresh_preferred_lang(&mut self) {
-        self.engine.options.preferred_lang = self.app.as_deref().and_then(|a| self.config.layout_for(a));
+        if self.hands_off && self.pinned_lang().is_some() {
+            self.engine.options.preferred_lang = self.layout;
+            return;
+        }
+        self.engine.options.preferred_lang = self.pinned_lang();
+    }
+
+    fn hands_off_blocks(&self) -> bool {
+        self.hands_off && self.pinned_lang().is_some()
+    }
+
+    fn observe_hands_off_layout(&mut self, layout: Option<Lang>) {
+        if !self.hands_off {
+            return;
+        }
+        let Some(want) = self.pinned_lang() else { return };
+        let Some(l) = layout else { return };
+        if l != want {
+            self.hands_off_seen_other = true;
+        } else if self.hands_off_seen_other {
+            self.hands_off = false;
+            self.hands_off_seen_other = false;
+        }
     }
 
     pub fn user_switched_layout(&mut self) {
-        self.hands_off = true;
-        self.hands_off_since = Some(Instant::now());
+        if self.hands_off && self.hands_off_seen_other && self.pinned_lang().is_some() && self.layout == self.pinned_lang() {
+            self.hands_off = false;
+            self.hands_off_seen_other = false;
+        } else {
+            self.hands_off = true;
+            if let (Some(want), Some(l)) = (self.pinned_lang(), self.layout) {
+                if l != want {
+                    self.hands_off_seen_other = true;
+                }
+            }
+        }
         self.apply_since = None;
         self.self_switch = None;
         self.layout_hold = None;
@@ -463,6 +499,7 @@ impl Controller {
             if same_app {
                 self.reapply = None;
                 self.hands_off = false;
+                self.hands_off_seen_other = false;
                 self.layout_hold = None;
                 self.expected = None;
                 if own_now {
@@ -502,6 +539,7 @@ impl Controller {
             self.typed_here = 0;
             self.replacement_pending = false;
             self.hands_off = false;
+            self.hands_off_seen_other = false;
             self.apply_since = None;
             self.self_switch = None;
             self.layout_hold = None;
@@ -524,6 +562,7 @@ impl Controller {
         }
         if self.hands_off {
             self.layout = layout;
+            self.observe_hands_off_layout(layout);
             self.refresh_preferred_lang();
             self.flush_launches();
             return out;
@@ -580,12 +619,6 @@ impl Controller {
             self.engine.reset();
             return vec![];
         }
-        if self.hands_off && self.hands_off_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(4)) {
-            self.hands_off = false;
-        }
-        if self.hands_off && matches!(input, Input::Key { .. }) {
-            self.hands_off_since = Some(Instant::now());
-        }
         if self.config.paused && matches!(input, Input::Key { .. }) {
             self.engine.reset();
             return vec![];
@@ -618,10 +651,16 @@ impl Controller {
         } else {
             rep
         };
+        let rep = if self.hands_off_blocks() && auto {
+            if rep.is_some() {
+                self.engine.reset();
+            }
+            None
+        } else {
+            rep
+        };
         match rep {
             Some(r) => {
-                self.hands_off = false;
-                self.hands_off_since = None;
                 self.replacement_pending = true;
                 if matches!(input, Input::Key { .. } | Input::Hotkey) {
                     if let Some((typed, fixed)) = self.engine.last_correction() {
@@ -852,7 +891,7 @@ mod activation_tests {
     }
 
     #[test]
-    fn hands_off_still_autocorrects_wrong_layout_words() {
+    fn hands_off_keeps_user_layout_and_does_not_autocorrect() {
         let mut cfg = Config::default();
         cfg.set_layout("d:\\grok bot\\grok bot.exe", Lang::Ru);
         cfg.boldness = layout_keeper_core::Boldness::Cautious;
@@ -862,13 +901,108 @@ mod activation_tests {
         c.layout = Some(Lang::En);
         c.user_switched_layout();
         assert!(c.hands_off);
-        let cmds = type_word(&mut c, "hf,jnftn ");
-        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "работает ")), "{cmds:?}");
+        c.tick(Some("d:\\grok bot\\grok bot.exe"), Some(Lang::En));
+        assert!(c.hands_off);
+        let cmds = c.tick(Some("d:\\grok bot\\grok bot.exe"), Some(Lang::En));
+        assert!(c.hands_off);
+        assert!(!cmds.iter().any(|x| matches!(x, Command::SwitchLayout(_))), "{cmds:?}");
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::En));
+        for w in ["hf,jnftn ", ",kznm! ", "xbybnm "] {
+            let cmds = type_word(&mut c, w);
+            assert!(!cmds.iter().any(|x| matches!(x, Command::Replace(_) | Command::SwitchLayout(_))), "{w} {cmds:?}");
+            assert!(c.hands_off);
+        }
+    }
+
+    #[test]
+    fn hands_off_survives_long_pause_and_typing() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        c.user_switched_layout();
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        assert!(c.hands_off && c.hands_off_seen_other);
+        std::thread::sleep(Duration::from_millis(5100));
+        for _ in 0..3 {
+            let cmds = c.tick(Some("appb.exe"), Some(Lang::En));
+            assert!(cmds.is_empty(), "{cmds:?}");
+        }
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(!cmds.iter().any(|x| matches!(x, Command::Replace(_) | Command::SwitchLayout(_))), "{cmds:?}");
+        assert!(c.hands_off);
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::En));
+    }
+
+    #[test]
+    fn hands_off_ends_when_user_switches_back_to_pinned_layout() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        c.user_switched_layout();
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        assert!(c.hands_off && !c.hands_off_seen_other);
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        assert!(c.hands_off && c.hands_off_seen_other);
+        c.user_switched_layout();
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        assert!(c.hands_off);
+        let cmds = c.tick(Some("appb.exe"), Some(Lang::Ru));
         assert!(!c.hands_off);
-        let cmds2 = type_word(&mut c, ",kznm! ");
-        assert!(cmds2.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "блять!")), "{cmds2:?}");
-        let cmds3 = type_word(&mut c, "xbybnm ");
-        assert!(cmds3.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "чинить ")), "{cmds3:?}");
+        assert!(cmds.is_empty(), "{cmds:?}");
+        assert_eq!(c.engine.options.preferred_lang, Some(Lang::Ru));
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "привет ")), "{cmds:?}");
+    }
+
+    #[test]
+    fn hands_off_in_app_without_pinned_layout_keeps_correction() {
+        let mut c = Controller::new(Config::default(), None);
+        c.set_window(1);
+        c.tick(Some("appa.exe"), Some(Lang::En));
+        c.layout = Some(Lang::En);
+        c.user_switched_layout();
+        assert!(c.hands_off);
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "привет ")), "{cmds:?}");
+    }
+
+    #[test]
+    fn hands_off_resets_when_app_changes() {
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        cfg.set_layout("appc.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::Ru));
+        c.user_switched_layout();
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        assert!(c.hands_off);
+        c.set_window(2);
+        let cmds = c.tick(Some("appc.exe"), Some(Lang::En));
+        assert!(!c.hands_off);
+        assert!(cmds.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::Ru))), "{cmds:?}");
+    }
+
+    #[test]
+    fn entering_grok_bot_applies_pinned_layout_without_hands_off() {
+        let mut cfg = Config::default();
+        cfg.set_layout("d:\\grok bot\\grok bot.exe", Lang::Ru);
+        let mut c = Controller::new(cfg, None);
+        c.set_window(1);
+        c.tick(Some("appa.exe"), Some(Lang::En));
+        c.set_window(2);
+        let cmds = c.tick(Some("d:\\grok bot\\grok bot.exe"), Some(Lang::En));
+        assert!(!c.hands_off);
+        assert!(cmds.iter().any(|x| matches!(x, Command::SwitchLayout(Lang::Ru))), "{cmds:?}");
+        c.tick(Some("d:\\grok bot\\grok bot.exe"), Some(Lang::Ru));
+        assert!(!c.hands_off);
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(r) if r.insert == "привет ")), "{cmds:?}");
     }
 
     fn type_word(c: &mut Controller, w: &str) -> Vec<Command> {
@@ -980,13 +1114,62 @@ mod activation_tests {
     }
 
     #[test]
-    fn hands_off_expires() {
+    fn hands_off_does_not_expire_by_time() {
         let mut c = Controller::new(Config::default(), None);
         c.tick(Some("appa.exe"), Some(Lang::En));
         c.user_switched_layout();
-        c.hands_off_since = Some(Instant::now() - Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(4100));
         c.on_input(Input::Key { key: Key::Char('a'), modifiers: false });
-        assert!(!c.hands_off);
+        assert!(c.hands_off);
+    }
+
+    fn offer_with_config(name: &str) -> (Controller, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("typed-offer-{name}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.json");
+        let mut cfg = Config::default();
+        cfg.set_layout("appb.exe", Lang::Ru);
+        cfg.pick_mode = PickMode::Bar;
+        cfg.save(&path).unwrap();
+        let mut c = Controller::new(cfg, Some(path.clone()));
+        c.set_window(1);
+        c.tick(Some("appb.exe"), Some(Lang::En));
+        c.layout = Some(Lang::En);
+        (c, path)
+    }
+
+    #[test]
+    fn picked_offer_variant_goes_to_never_correct() {
+        let (mut c, path) = offer_with_config("variant");
+        let cmds = type_word(&mut c, "ghbdtn ");
+        assert!(cmds.iter().any(|x| matches!(x, Command::Replace(_))), "{cmds:?}");
+        c.replace_succeeded(Lang::Ru);
+        let o = c.offer().cloned().expect("offer");
+        let pick = (0..o.items.len()).find(|i| *i != o.original).unwrap();
+        let chosen = o.items[pick].clone();
+        c.offer_press(Press::Click(pick)).expect("consumed");
+        let key = layout_keeper_core::engine::never_key(&chosen);
+        assert!(c.config.never_correct.iter().any(|w| layout_keeper_core::engine::never_key(w) == key), "{:?} {chosen}", c.config.never_correct);
+        assert!(c.engine.is_banned(&chosen));
+        let saved = Config::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved.never_correct.iter().any(|w| layout_keeper_core::engine::never_key(w) == key), "{:?}", saved.never_correct);
+        c.config.never_correct.retain(|w| w != &key);
+        assert!(!c.config.never_correct.contains(&key));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn picked_original_still_goes_to_never_correct() {
+        let (mut c, path) = offer_with_config("original");
+        type_word(&mut c, "ghbdtn ");
+        c.replace_succeeded(Lang::Ru);
+        let o = c.offer().cloned().expect("offer");
+        c.offer_press(Press::AltPick(o.original)).expect("consumed");
+        assert!(c.config.never_correct.iter().any(|w| w == "ghbdtn"), "{:?}", c.config.never_correct);
+        assert!(c.engine.is_banned("ghbdtn"));
+        let saved = Config::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved.never_correct.iter().any(|w| w == "ghbdtn"), "{:?}", saved.never_correct);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

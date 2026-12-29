@@ -335,7 +335,27 @@ fn daemon_log_file() -> Option<std::fs::File> {
     std::fs::OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
+#[cfg(windows)]
+fn harden_dll_search_path() {
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(directory_flags: u32) -> i32;
+        fn SetDllDirectoryW(path: *const u16) -> i32;
+    }
+    unsafe {
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) == 0 {
+            let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        }
+        let empty = [0u16];
+        let _ = SetDllDirectoryW(empty.as_ptr());
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    harden_dll_search_path();
     #[cfg(windows)]
     prepare_windows_console();
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));

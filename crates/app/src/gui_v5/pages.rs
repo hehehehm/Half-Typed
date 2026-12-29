@@ -108,7 +108,7 @@ impl App {
                 let mut hide: Option<(String, bool)> = None;
                 let user_hidden: Vec<bool> = hidden.iter().map(|(id, _)| self.cfg.is_user_hidden(id)).collect();
                 theme::card(ui, pal, |ui| {
-                    theme::card_title(ui, pal, "Программы", Some(shown.len()));
+                    theme::card_title(ui, pal, "Список", Some(shown.len()));
                     ui.label(egui::RichText::new("Раскладка по умолчанию для каждой программы.").size(12.0).color(pal.mutd));
                     if shown.is_empty() {
                         ui.label(egui::RichText::new("Пока нет программ. Добавьте имя или путь.").size(14.0).color(pal.mutd));
@@ -295,7 +295,7 @@ impl App {
             theme::card_title(ui, pal, "Исправление", None);
             changed |= theme::toggle_row(ui, pal, "Исправлять раскладку", &mut self.cfg.autocorrect);
             theme::row_sep(ui, pal);
-            ui.label(egui::RichText::new("Смелость исправления").size(14.0).color(pal.ink));
+            ui.label(egui::RichText::new("Уверенность исправления").size(14.0).color(pal.ink));
             let mut b = self.cfg.boldness;
             if theme::segment(ui, pal, &mut b, &[(Boldness::Cautious, "Осторожно"), (Boldness::Typical, "Обычно"), (Boldness::Bold, "Смело")]) {
                 self.cfg.boldness = b;
@@ -317,6 +317,19 @@ impl App {
                 PickMode::Bar => "После исправления у курсора видна полоса вариантов, Alt+1…3 заменяет слово.",
             };
             ui.label(egui::RichText::new(hint).size(12.0).color(pal.mutd));
+            theme::row_sep(ui, pal);
+            let prev_recent = self.cfg.save_recent;
+            if theme::toggle_row(ui, pal, "Сохранять историю исправлений", &mut self.cfg.save_recent) {
+                changed = true;
+                if prev_recent && !self.cfg.save_recent {
+                    crate::recent::clear();
+                    self.v5.corrections.clear();
+                }
+            }
+            if !self.v5.corrections.is_empty() && theme::link(ui, pal, "Очистить историю").clicked() {
+                crate::recent::clear();
+                self.v5.corrections.clear();
+            }
         });
         theme::card(ui, pal, |ui| {
             theme::card_title(ui, pal, "Клавиши", None);
@@ -538,7 +551,7 @@ impl App {
                 ui.label(egui::RichText::new("Короткий PIN").size(15.0).strong().color(pal.ink));
                 ui.label(egui::RichText::new("Хранится только на этом компьютере. После блокировки Windows или сна им можно открыть сейф. Пять ошибок — снова мастер-пароль.").size(12.0).color(pal.mutd));
                 ui.add_space(6.0);
-                theme::field(ui, pal, &mut self.vault.pin_draft, "4–8 цифр", true);
+                theme::field(ui, pal, &mut self.vault.pin_draft, "6–8 цифр", true);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if theme::secondary(ui, pal, "Запомнить PIN").clicked() {

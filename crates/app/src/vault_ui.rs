@@ -110,13 +110,13 @@ impl VaultUi {
     }
 
     pub fn pin_ready(&self) -> bool {
-        crate::session::pin_path().is_file() && crate::session::pin_tries() < 5
+        crate::session::pin_path().is_file() && crate::session::pin_tries() < crate::session::MAX_PIN_TRIES
     }
 
     pub fn save_pin(&mut self, pin: &str) -> bool {
         let digits = pin.chars().filter(|c| c.is_ascii_digit()).count();
-        if !(4..=8).contains(&digits) {
-            self.msg = "PIN — от 4 до 8 цифр.".into();
+        if !(6..=8).contains(&digits) {
+            self.msg = "PIN — от 6 до 8 цифр.".into();
             return false;
         }
         let Some(v) = &self.vault else { return false };
@@ -168,13 +168,19 @@ impl VaultUi {
                 }
                 Err(_) => {
                     crate::session::pin_fail();
-                    self.msg = "PIN не подошёл.".into();
+                    if crate::session::pin_tries() >= crate::session::MAX_PIN_TRIES {
+                        let _ = std::fs::remove_file(crate::session::pin_path());
+                        self.msg = "Слишком много попыток. Нужен мастер-пароль.".into();
+                    } else {
+                        self.msg = "PIN не подошёл.".into();
+                    }
                     false
                 }
             },
             Err(_) => {
                 crate::session::pin_fail();
-                self.msg = if crate::session::pin_tries() >= 5 {
+                self.msg = if crate::session::pin_tries() >= crate::session::MAX_PIN_TRIES {
+                    let _ = std::fs::remove_file(crate::session::pin_path());
                     "Слишком много попыток. Нужен мастер-пароль.".into()
                 } else {
                     "PIN не подошёл.".into()

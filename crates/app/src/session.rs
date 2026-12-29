@@ -20,8 +20,33 @@ pub fn clear() {
     let _ = std::fs::remove_file(path());
 }
 
+pub const MAX_PIN_TRIES: u32 = 5;
+
 pub fn pin_tries() -> u32 {
-    std::fs::read_to_string(tries_path()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    let Ok(bytes) = std::fs::read(tries_path()) else { return 0 };
+    #[cfg(windows)]
+    {
+        if let Some(plain) = unprotect_bytes(&bytes) {
+            if let Ok(s) = std::str::from_utf8(&plain) {
+                if let Ok(n) = s.trim().parse::<u32>() {
+                    return n;
+                }
+            }
+            return MAX_PIN_TRIES;
+        }
+        if bytes.len() <= 4 && bytes.iter().all(|b| b.is_ascii_digit() || b.is_ascii_whitespace()) {
+            if let Ok(s) = std::str::from_utf8(&bytes) {
+                if let Ok(n) = s.trim().parse::<u32>() {
+                    return n;
+                }
+            }
+        }
+        MAX_PIN_TRIES
+    }
+    #[cfg(not(windows))]
+    {
+        std::str::from_utf8(&bytes).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(MAX_PIN_TRIES)
+    }
 }
 
 pub fn pin_fail() {
@@ -30,7 +55,17 @@ pub fn pin_fail() {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(p, n.to_string());
+    let text = n.to_string();
+    #[cfg(windows)]
+    {
+        if let Some(blob) = protect(text.as_bytes()) {
+            let _ = std::fs::write(p, blob);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::fs::write(p, text);
+    }
 }
 
 pub fn pin_reset() {
@@ -87,22 +122,27 @@ fn protect(key: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn unprotect(blob: &[u8]) -> Option<[u8; 32]> {
+fn unprotect_bytes(blob: &[u8]) -> Option<Vec<u8>> {
     unsafe {
         let mut input = Blob { cb_data: blob.len() as u32, pb_data: blob.as_ptr() as *mut u8 };
         let mut output = Blob { cb_data: 0, pb_data: std::ptr::null_mut() };
         if CryptUnprotectData(&mut input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), 1, &mut output) == 0 {
             return None;
         }
-        let slice = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize);
-        let key = (slice.len() == 32).then(|| {
-            let mut k = [0u8; 32];
-            k.copy_from_slice(slice);
-            k
-        });
+        let out = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize).to_vec();
         LocalFree(output.pb_data as *mut std::ffi::c_void);
-        key
+        Some(out)
     }
+}
+
+#[cfg(windows)]
+fn unprotect(blob: &[u8]) -> Option<[u8; 32]> {
+    let slice = unprotect_bytes(blob)?;
+    (slice.len() == 32).then(|| {
+        let mut k = [0u8; 32];
+        k.copy_from_slice(&slice);
+        k
+    })
 }
 
 #[cfg(windows)]

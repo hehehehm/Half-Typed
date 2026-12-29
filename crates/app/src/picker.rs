@@ -362,10 +362,15 @@ pub mod win {
     static VER: AtomicU64 = AtomicU64::new(0);
     static CLICK_TID: AtomicU32 = AtomicU32::new(0);
     static CLICK_MSG: AtomicU32 = AtomicU32::new(0);
+    static CLICK_QUEUE: Mutex<std::collections::VecDeque<usize>> = Mutex::new(std::collections::VecDeque::new());
 
     pub fn set_click_target(tid: u32, msg: u32) {
         CLICK_TID.store(tid, Ordering::SeqCst);
         CLICK_MSG.store(msg, Ordering::SeqCst);
+    }
+
+    pub fn take_pick() -> Option<usize> {
+        CLICK_QUEUE.lock().ok().and_then(|mut q| q.pop_front())
     }
 
     pub fn contains_screen_point(sx: i32, sy: i32) -> bool {
@@ -510,7 +515,13 @@ pub mod win {
                     let tid = CLICK_TID.load(Ordering::SeqCst);
                     let m = CLICK_MSG.load(Ordering::SeqCst);
                     if tid != 0 && m != 0 {
-                        PostThreadMessageW(tid, m, idx, 0);
+                        if let Ok(mut q) = CLICK_QUEUE.lock() {
+                            if q.len() >= 8 {
+                                q.pop_front();
+                            }
+                            q.push_back(idx);
+                        }
+                        PostThreadMessageW(tid, m, 0, 0);
                     }
                 }
                 0

@@ -233,9 +233,11 @@ impl Controller {
 
     pub fn take_last_correction(&mut self) -> Option<(String, String)> {
         let pair = self.last_correction.take()?;
-        let app = self.app.as_deref().unwrap_or("");
-        let name = crate::icons::basename(app);
-        crate::recent::record(if name.is_empty() { "—" } else { name }, &pair.0, &pair.1);
+        if self.config.save_recent && !crate::platform::is_secret_field() {
+            let app = self.app.as_deref().unwrap_or("");
+            let name = crate::icons::basename(app);
+            crate::recent::record(if name.is_empty() { "—" } else { name }, &pair.0, &pair.1);
+        }
         Some(pair)
     }
 

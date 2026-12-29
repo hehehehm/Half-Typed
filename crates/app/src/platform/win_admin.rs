@@ -1,6 +1,9 @@
 
+use std::io::Write;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::ptr;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_CANCELLED, HANDLE};
 use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
@@ -141,9 +144,109 @@ fn command_from_xml(xml: &str) -> Option<String> {
     Some(c.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\""))
 }
 
+pub fn admin_dir() -> PathBuf {
+    let root = std::env::var_os("ProgramFiles")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    root.join("Typed")
+}
+
+pub fn admin_exe_path() -> PathBuf {
+    admin_dir().join("typed.exe")
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.display().to_string().eq_ignore_ascii_case(&b.display().to_string())
+}
+
+fn files_identical(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    if ma.len() != mb.len() || ma.len() == 0 {
+        return false;
+    }
+    let (Ok(ba), Ok(bb)) = (std::fs::read(a), std::fs::read(b)) else { return false };
+    ba == bb
+}
+
+fn harden_dir_acl(dir: &Path) -> Result<(), String> {
+    let out = Command::new("icacls.exe")
+        .args([
+            &dir.display().to_string(),
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-32-545:(OI)(CI)RX",
+        ])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("icacls: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if msg.is_empty() { format!("icacls: код {:?}", out.status.code()) } else { msg })
+    }
+}
+
+fn unique_file(dir: &Path, prefix: &str, ext: &str) -> Result<(PathBuf, std::fs::File), String> {
+    let pid = std::process::id();
+    let base_ns = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    for attempt in 0u32..64 {
+        let p = dir.join(format!("{prefix}-{pid}-{:x}-{attempt}.{ext}", base_ns));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(f) => return Ok((p, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", p.display())),
+        }
+    }
+    Err("cannot create unique file in admin dir".into())
+}
+
+fn install_admin_binary() -> Result<PathBuf, String> {
+    let dir = admin_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    harden_dir_acl(&dir)?;
+    let cur = std::env::current_exe().map_err(|e| e.to_string())?;
+    let target = admin_exe_path();
+    if same_path(&cur, &target) {
+        return Ok(target);
+    }
+    let bytes = std::fs::read(&cur).map_err(|e| format!("{}: {e}", cur.display()))?;
+    let (tmp_path, mut tmp_file) = unique_file(&dir, "typed-bin", "tmp")?;
+    if let Err(e) = tmp_file.write_all(&bytes).and_then(|_| tmp_file.sync_all()) {
+        drop(tmp_file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("{}: {e}", tmp_path.display()));
+    }
+    drop(tmp_file);
+    let mut last_err = String::new();
+    for _ in 0..20 {
+        let _ = std::fs::remove_file(&target);
+        match std::fs::rename(&tmp_path, &target) {
+            Ok(()) => {
+                harden_dir_acl(&dir)?;
+                return Ok(target);
+            }
+            Err(e) => {
+                last_err = format!("{}: {e}", target.display());
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp_path);
+    Err(last_err)
+}
+
 pub fn task_points_here() -> bool {
     let (Some(cmd), Ok(exe)) = (task_command(), std::env::current_exe()) else { return false };
-    cmd.eq_ignore_ascii_case(&exe.display().to_string())
+    let target = admin_exe_path();
+    if !cmd.eq_ignore_ascii_case(&target.display().to_string()) {
+        return false;
+    }
+    same_path(&exe, &target) || files_identical(&exe, &target)
 }
 
 pub fn run_task() -> Result<(), String> {
@@ -203,15 +306,21 @@ fn task_xml(exe: &str, dir: &str, user: &str) -> String {
 }
 
 pub fn create_task(user: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let exe = install_admin_binary()?;
+    let dir_path = admin_dir();
+    let dir = dir_path.display().to_string();
     let xml = task_xml(&exe.display().to_string(), &dir, user);
-    let path = std::env::temp_dir().join(format!("typed-task-{}.xml", std::process::id()));
+    let (path, mut file) = unique_file(&dir_path, "typed-task", "xml")?;
     let mut bytes = vec![0xFF, 0xFE];
     for u in xml.encode_utf16() {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("{}: {e}", path.display()));
+    }
+    drop(file);
     let p = path.display().to_string();
     let r = schtasks(&["/Create", "/TN", TASK_NAME, "/XML", &p, "/F"]);
     let _ = std::fs::remove_file(&path);
@@ -273,6 +382,8 @@ pub fn helper_main(args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             let user = args.iter().position(|a| a == "--user").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(current_user);
+            end_task();
+            super::windows::stop_daemon_except(&[]);
             create_task(&user)?;
             persist_flag(&user, true);
             return run_task();
@@ -283,9 +394,10 @@ pub fn helper_main(args: &[String]) -> Result<(), String> {
     if on {
         let user = opt("--user").unwrap_or_else(current_user);
         let keep: Vec<u32> = opt("--keep").and_then(|p| p.parse().ok()).into_iter().collect();
+        end_task();
+        super::windows::stop_daemon_except(&keep);
         create_task(&user)?;
         persist_flag(&user, true);
-        super::windows::stop_daemon_except(&keep);
         run_task()
     } else {
         let user = opt("--user").unwrap_or_else(current_user);

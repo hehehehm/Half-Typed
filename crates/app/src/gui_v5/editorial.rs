@@ -95,15 +95,15 @@ impl App {
                 }
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg))
+            .frame(egui::Frame::none().fill(pal.bg).inner_margin(Margin { left: 0.0, right: 0.0, top: 0.0, bottom: 10.0 }))
             .show(ctx, |ui| {
                 let salt = format!("ed-scroll-{}-{}-{}", self.tab as u8, self.apps_pane as u8, self.v5.vault_pane as u8);
-                egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
                     let avail = ui.available_width();
                     let cw = COL.min(avail - 48.0).max(320.0);
                     let side = ((avail - cw) / 2.0).max(0.0);
                     egui::Frame::none()
-                        .inner_margin(Margin { left: side, right: side, top: 18.0, bottom: 24.0 + BAR_H })
+                        .inner_margin(Margin { left: side, right: side, top: 18.0, bottom: 28.0 })
                         .show(ui, |ui| {
                             ui.set_width(cw);
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
@@ -130,6 +130,23 @@ impl App {
                             }
                         });
                 });
+                let more_below = out.content_size.y > out.inner_rect.height() + out.state.offset.y + 2.0;
+                if more_below {
+                    let fade_h = 24.0_f32.min(out.inner_rect.height());
+                    let fade = Rect::from_min_max(
+                        Pos2::new(out.inner_rect.left(), out.inner_rect.bottom() - fade_h),
+                        out.inner_rect.right_bottom(),
+                    );
+                    let top_col = Color32::from_rgba_unmultiplied(pal.bg.r(), pal.bg.g(), pal.bg.b(), 0);
+                    let mut mesh = egui::Mesh::default();
+                    let white = egui::epaint::WHITE_UV;
+                    mesh.vertices.push(egui::epaint::Vertex { pos: fade.left_top(), uv: white, color: top_col });
+                    mesh.vertices.push(egui::epaint::Vertex { pos: fade.right_top(), uv: white, color: top_col });
+                    mesh.vertices.push(egui::epaint::Vertex { pos: fade.right_bottom(), uv: white, color: pal.bg });
+                    mesh.vertices.push(egui::epaint::Vertex { pos: fade.left_bottom(), uv: white, color: pal.bg });
+                    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+                    ui.painter().add(egui::Shape::mesh(mesh));
+                }
             });
         go
     }
@@ -358,7 +375,8 @@ impl App {
                 save = true;
             }
         });
-        self.ed_row(ui, pal, "Уверенность исправления", "Ниже порога текст остаётся без изменений", |me, ui| {
+        let bold_hint = self.cfg.boldness.hint();
+        self.ed_row(ui, pal, "Уверенность исправления", bold_hint, |me, ui| {
             let opts = [(Boldness::Bold, "Смело"), (Boldness::Typical, "Обычно"), (Boldness::Cautious, "Осторожно")];
             if let Some(b) = theme::text_pick(ui, pal, me.cfg.boldness, &opts, 14.0) {
                 me.cfg.boldness = b;
@@ -372,7 +390,24 @@ impl App {
         ui.painter().galley(r.left_top(), cap, pal.mutd);
         let undo = if self.cfg.undo_on_backspace { "Backspace".to_string() } else { self.cfg.undo_key.to_string() };
         let u = text(ui, &format!("Отмена: {undo}"), theme::font(12.5), pal.mutd);
-        ui.painter().galley(Pos2::new(r.right() - u.size().x, r.top()), u, pal.mutd);
+        let mut right_x = r.right();
+        if !self.v5.corrections.is_empty() {
+            let clr = text(ui, "Очистить", theme::font(12.5), pal.acc);
+            let cr = Rect::from_min_size(Pos2::new(right_x - clr.size().x, r.top()), Vec2::new(clr.size().x, r.height()));
+            let resp = ui.interact(cr.expand2(Vec2::new(4.0, 2.0)), ui.id().with("ed-clear-recent"), egui::Sense::click());
+            let col = if resp.hovered() { pal.ink } else { pal.acc };
+            let clr = text(ui, "Очистить", theme::font(12.5), col);
+            ui.painter().galley(cr.left_top(), clr, col);
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                crate::recent::clear();
+                self.v5.corrections.clear();
+            }
+            right_x = cr.left() - 14.0;
+        }
+        ui.painter().galley(Pos2::new(right_x - u.size().x, r.top()), u, pal.mutd);
         ui.add_space(4.0);
         let rows: Vec<_> = self.v5.corrections.iter().rev().take(3).cloned().collect();
         if rows.is_empty() {

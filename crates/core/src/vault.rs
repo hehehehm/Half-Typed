@@ -174,7 +174,15 @@ struct KdfParams {
 
 const DEFAULT_KDF: KdfParams = KdfParams { m_kib: 64 * 1024, t: 3, p: 1 };
 
+fn validate_kdf(k: KdfParams) -> Result<(), VaultError> {
+    if k.m_kib < 8 * 1024 || k.m_kib > 1024 * 1024 || k.t == 0 || k.t > 16 || k.p == 0 || k.p > 8 {
+        return Err(VaultError::Format("kdf params"));
+    }
+    Ok(())
+}
+
 fn derive_key(password: &str, salt: &[u8], k: KdfParams) -> Result<Zeroizing<[u8; 32]>, VaultError> {
+    validate_kdf(k)?;
     let params = Params::new(k.m_kib, k.t, k.p, Some(32)).map_err(|_| VaultError::Format("kdf params"))?;
     let mut key = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
@@ -267,6 +275,7 @@ impl Vault {
         }
         let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
         let kdf = KdfParams { m_kib: u(4), t: u(8), p: u(12) };
+        validate_kdf(kdf)?;
         let mut salt = [0u8; SALT_LEN];
         salt.copy_from_slice(&bytes[16..16 + SALT_LEN]);
         let nonce = &bytes[16 + SALT_LEN..HEADER_LEN];
@@ -461,6 +470,22 @@ impl fmt::Debug for Vault {
 #[cfg(test)]
 mod multi_tests {
     use super::*;
+
+    #[test]
+    fn rejects_out_of_range_kdf_params() {
+        let mut bad = vec![0u8; HEADER_LEN + 16];
+        bad[..4].copy_from_slice(MAGIC);
+        bad[4..8].copy_from_slice(&(2 * 1024 * 1024u32).to_le_bytes());
+        bad[8..12].copy_from_slice(&3u32.to_le_bytes());
+        bad[12..16].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(Vault::decrypt(&bad, "password"), Err(VaultError::Format("kdf params"))));
+        bad[4..8].copy_from_slice(&(64 * 1024u32).to_le_bytes());
+        bad[8..12].copy_from_slice(&99u32.to_le_bytes());
+        assert!(matches!(Vault::decrypt(&bad, "password"), Err(VaultError::Format("kdf params"))));
+        bad[8..12].copy_from_slice(&3u32.to_le_bytes());
+        bad[12..16].copy_from_slice(&0u32.to_le_bytes());
+        assert!(matches!(Vault::decrypt(&bad, "password"), Err(VaultError::Format("kdf params"))));
+    }
 
     #[test]
     fn pin_wrap_new_and_legacy() {

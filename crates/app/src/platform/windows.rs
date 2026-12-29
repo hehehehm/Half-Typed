@@ -61,6 +61,8 @@ static LAST_REINSTALL: AtomicU32 = AtomicU32::new(0);
 static KEY_SEQ: AtomicU64 = AtomicU64::new(0);
 static PENDING_TICK: AtomicBool = AtomicBool::new(false);
 static USER_LAYOUT_SWITCH: AtomicBool = AtomicBool::new(false);
+static SEED_QUEUE: std::sync::Mutex<VecDeque<SeedMsg>> = std::sync::Mutex::new(VecDeque::new());
+static SEL_DONE_QUEUE: std::sync::Mutex<VecDeque<Lang>> = std::sync::Mutex::new(VecDeque::new());
 
 #[derive(Clone, Copy)]
 struct Deferred {
@@ -123,8 +125,13 @@ impl crate::selection::Keys for WinKeys {
         send_chord_ext(&[VK_LCONTROL, VK_LSHIFT], VK_LEFT, true);
     }
     fn done(&self, target: Lang) {
-        let w = match target { Lang::En => 1, Lang::Ru => 2 };
-        unsafe { PostThreadMessageW(self.hook_thread, WM_LK_SEL_DONE, w, 0); }
+        if let Ok(mut q) = SEL_DONE_QUEUE.lock() {
+            if q.len() >= 8 {
+                q.pop_front();
+            }
+            q.push_back(target);
+        }
+        unsafe { PostThreadMessageW(self.hook_thread, WM_LK_SEL_DONE, 0, 0); }
     }
 }
 
@@ -931,17 +938,24 @@ unsafe fn install_keyboard_hook() -> bool {
 
 fn seed_sink(seq: u64, left: String, right: Option<char>) {
     let tid = DAEMON_THREAD.load(Ordering::SeqCst);
-    let p = Box::into_raw(Box::new(SeedMsg { seq, left, right }));
-    if unsafe { PostThreadMessageW(tid, WM_LK_SEED, 0, p as LPARAM) } == 0 {
-        drop(unsafe { Box::from_raw(p) });
+    if let Ok(mut q) = SEED_QUEUE.lock() {
+        if q.len() >= 16 {
+            q.pop_front();
+        }
+        q.push_back(SeedMsg { seq, left, right });
     }
+    unsafe { PostThreadMessageW(tid, WM_LK_SEED, 0, 0) };
 }
 
-fn on_seed(lparam: LPARAM) {
-    if lparam == 0 {
-        return;
-    }
-    let msg = unsafe { Box::from_raw(lparam as *mut SeedMsg) };
+fn on_seed() {
+    let msg = SEED_QUEUE.lock().ok().and_then(|mut q| {
+        let mut last = None;
+        while let Some(m) = q.pop_front() {
+            last = Some(m);
+        }
+        last
+    });
+    let Some(msg) = msg else { return };
     if msg.seq != KEY_SEQ.load(Ordering::SeqCst) || DEFER.with(|d| !d.borrow().is_empty()) {
         return;
     }
@@ -1175,6 +1189,7 @@ fn external_window(current: HWND) -> HWND {
 }
 
 unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _o: i32, _c: i32, _t: u32, _ms: u32) {
+    super::win_secure::mark_pending();
     if state_busy() {
         request_tick();
     } else {
@@ -1185,7 +1200,6 @@ unsafe extern "system" fn win_event_proc(_h: HWINEVENTHOOK, _e: u32, _w: HWND, _
 static FOCUS_KEY: std::sync::Mutex<(isize, i32, i32)> = std::sync::Mutex::new((0, 0, 0));
 
 unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, w: HWND, o: i32, c: i32, _t: u32, _ms: u32) {
-    super::win_secure::poke();
     let key = (w as isize, o, c);
     let changed = match FOCUS_KEY.lock() {
         Ok(mut g) => {
@@ -1195,6 +1209,11 @@ unsafe extern "system" fn focus_event_proc(_h: HWINEVENTHOOK, _e: u32, w: HWND, 
         }
         Err(_) => false,
     };
+    if changed {
+        super::win_secure::mark_pending();
+    } else {
+        super::win_secure::poke();
+    }
     if changed {
         let same_root = !w.is_null() && GetAncestor(w, GA_ROOT) == target_window();
         let recent_kb = GetTickCount().wrapping_sub(LAST_KB.load(Ordering::Relaxed)) < 250;
@@ -1498,29 +1517,32 @@ pub fn run(ctl: Controller) -> Result<(), String> {
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
             match msg.message {
                 WM_LK_FLUSH => pump(),
-                WM_LK_SEED => on_seed(msg.lParam),
+                WM_LK_SEED => on_seed(),
                 WM_LK_PICK => {
-                    let idx = msg.wParam as usize;
-                    STATE.with(|s| {
-                        if let Ok(mut g) = s.try_borrow_mut() {
-                            if let Some(st) = g.as_mut() {
-                                if let Some(cmds) = st.ctl.offer_press(Press::Click(idx)) {
-                                    sync_picker(st);
-                                    st.pending.extend(cmds);
+                    while let Some(idx) = crate::picker::win::take_pick() {
+                        STATE.with(|s| {
+                            if let Ok(mut g) = s.try_borrow_mut() {
+                                if let Some(st) = g.as_mut() {
+                                    if let Some(cmds) = st.ctl.offer_press(Press::Click(idx)) {
+                                        sync_picker(st);
+                                        st.pending.extend(cmds);
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
+                    }
                     pump();
                 }
                 WM_LK_SEL_DONE => {
-                    let lang = if msg.wParam == 2 { Lang::Ru } else { Lang::En };
-                    if switch_layout(lang) {
-                        STATE.with(|s| {
-                            if let Some(st) = s.borrow_mut().as_mut() {
-                                st.ctl.replace_succeeded(lang);
-                            }
-                        });
+                    let lang = SEL_DONE_QUEUE.lock().ok().and_then(|mut q| q.pop_front());
+                    if let Some(lang) = lang {
+                        if switch_layout(lang) {
+                            STATE.with(|s| {
+                                if let Some(st) = s.borrow_mut().as_mut() {
+                                    st.ctl.replace_succeeded(lang);
+                                }
+                            });
+                        }
                     }
                 }
                 WM_LK_TICK => {

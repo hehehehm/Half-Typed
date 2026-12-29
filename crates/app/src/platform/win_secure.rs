@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -15,7 +15,11 @@ const UIA_IS_PASSWORD: i32 = 30019;
 const VT_BOOL: u16 = 11;
 const ES_PASSWORD: i32 = 0x20;
 
-static SECRET: AtomicBool = AtomicBool::new(false);
+const FIELD_SAFE: u8 = 0;
+const FIELD_SECRET: u8 = 1;
+const FIELD_PENDING: u8 = 2;
+
+static FIELD_STATE: AtomicU8 = AtomicU8::new(FIELD_PENDING);
 static POKE: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
 static BUSY_SINCE: AtomicU64 = AtomicU64::new(0);
 static BASE: OnceLock<Instant> = OnceLock::new();
@@ -52,15 +56,21 @@ pub fn active() -> bool {
     if since != 0 {
         let age = now_ms().saturating_sub(since);
         if age > 400 {
-            SECRET.store(false, Ordering::Relaxed);
+            FIELD_STATE.store(FIELD_SECRET, Ordering::Relaxed);
         }
         if age > 3000 {
             BUSY_SINCE.store(0, Ordering::Relaxed);
+            FIELD_STATE.store(FIELD_SECRET, Ordering::Relaxed);
             log::warn!("UI Automation worker stalled for {age} ms; starting a new one");
             spawn_worker();
         }
     }
-    SECRET.load(Ordering::Relaxed)
+    FIELD_STATE.load(Ordering::Relaxed) != FIELD_SAFE
+}
+
+pub fn mark_pending() {
+    FIELD_STATE.store(FIELD_PENDING, Ordering::Relaxed);
+    send(Job::Check);
 }
 
 pub fn poke() {
@@ -123,10 +133,10 @@ fn spawn_worker() {
                 BUSY_SINCE.store(now_ms(), Ordering::Relaxed);
                 let secret = std::panic::catch_unwind(AssertUnwindSafe(|| classic_password() || unsafe { uia_password(uia) })).unwrap_or_else(|e| {
                     log::error!("password check panicked: {}", panic_text(e.as_ref()));
-                    false
+                    true
                 });
                 BUSY_SINCE.store(0, Ordering::Relaxed);
-                SECRET.store(secret, Ordering::Relaxed);
+                FIELD_STATE.store(if secret { FIELD_SECRET } else { FIELD_SAFE }, Ordering::Relaxed);
             }
             let seed = jobs.iter().filter_map(|j| match j {
                 Job::Seed(seq, end) => Some((*seq, *end)),
@@ -134,7 +144,7 @@ fn spawn_worker() {
             }).last();
             if let Some((seq, at_end)) = seed {
                 std::thread::sleep(Duration::from_millis(60));
-                if SECRET.load(Ordering::Relaxed) {
+                if FIELD_STATE.load(Ordering::Relaxed) != FIELD_SAFE {
                     continue;
                 }
                 BUSY_SINCE.store(now_ms(), Ordering::Relaxed);

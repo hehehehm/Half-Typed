@@ -10,6 +10,17 @@ mod windows;
 pub mod win_admin;
 #[cfg(target_os = "windows")]
 mod win_secure;
+
+pub fn is_secret_field() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        return win_secure::active();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
 #[cfg(target_os = "windows")]
 pub use windows::{acquire_gui_mutex, capture_fill_anchor, ensure_daemon_running, probe, raise_settings_window, run, stop_daemon, type_text, window_title};
 

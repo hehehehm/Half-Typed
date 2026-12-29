@@ -55,9 +55,9 @@ impl Boldness {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Cautious => "Низкая уверенность — без изменений.",
-            Self::Typical => "Исправление при средней уверенности.",
-            Self::Bold => "Исправление при более низкой уверенности.",
+            Self::Cautious => "Опечатки в словах короче 5 букв не трогает.",
+            Self::Typical => "Средняя уверенность; опечатки от 4 букв.",
+            Self::Bold => "Смелее исправляет; опечатки от 4 букв.",
         }
     }
 }
@@ -451,6 +451,8 @@ pub struct Config {
     pub copies_stale_dismissed_hash: Option<String>,
     #[serde(default)]
     pub paused: bool,
+    #[serde(default = "default_true")]
+    pub save_recent: bool,
 }
 
 impl Default for Config {
@@ -499,6 +501,7 @@ impl Default for Config {
             copies_stale_dismissed_unix: None,
             copies_stale_dismissed_hash: None,
             paused: false,
+            save_recent: true,
         }
     }
 }

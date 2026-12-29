@@ -136,6 +136,10 @@ pub struct Item {
     pub at: u64,
 }
 
+pub fn clear() {
+    let _ = std::fs::remove_file(path());
+}
+
 pub fn load() -> Vec<Item> {
     read()
         .into_iter()
